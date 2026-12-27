@@ -1017,15 +1017,17 @@
 	}}
 />
 
-<div class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-	<header class="mb-6 text-center">
-		<h1 class="text-3xl font-bold tracking-tight text-slate-900">Subtitle Syncer &amp; Editor</h1>
-		<p class="mx-auto mt-2 max-w-2xl text-sm text-balance text-slate-600">
-			Shift timings, fix drift, drag cues on a live Web Audio waveform, run regex find &amp;
-			replace, validate reading speed, and convert between <code>.srt</code> and <code>.vtt</code> right
-			in your browser. Zero uploads.
-		</p>
-	</header>
+<div class="mx-auto w-full max-w-6xl px-4 sm:px-6 {cues.length === 0 ? 'py-8' : 'py-5'}">
+	{#if cues.length === 0}
+		<header class="mb-6 text-center">
+			<h1 class="text-3xl font-bold tracking-tight text-slate-900">Subtitle Syncer &amp; Editor</h1>
+			<p class="mx-auto mt-2 max-w-2xl text-sm text-balance text-slate-600">
+				Shift timings, fix drift, drag cues on a live Web Audio waveform, run regex find &amp;
+				replace, validate reading speed, and convert between <code>.srt</code> and
+				<code>.vtt</code> right in your browser. Zero uploads.
+			</p>
+		</header>
+	{/if}
 
 	{#if errorMessage}
 		<div
