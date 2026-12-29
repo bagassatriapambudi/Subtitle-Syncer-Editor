@@ -110,7 +110,7 @@ src/
 
 ```bash
 # Clone the repository
-git clone [https://github.com/bgst-p/Subtitle-Syncer-Editor.git](https://github.com/bgst-p/Subtitle-Syncer-Editor.git)
+git clone https://github.com/bagassatriapambudi/Subtitle-Syncer-Editor.git
 cd Subtitle-Syncer-Editor
 
 # Install dependencies
