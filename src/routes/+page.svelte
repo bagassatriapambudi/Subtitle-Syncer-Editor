@@ -328,6 +328,8 @@
 
 	let cueIndexMap = $derived(new Map(cues.map((cue, i) => [cue.id, i + 1])));
 
+	let selectedCueNum = $derived(selectedCueId ? (cueIndexMap.get(selectedCueId) ?? null) : null);
+
 	let displayedCueCards = $derived.by(() =>
 		displayedCues.map((cue) => {
 			const posNum = cueIndexMap.get(cue.id) ?? 0;
@@ -1410,6 +1412,34 @@
 
 				<!-- Action Controls -->
 				<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+					{#if selectedCueId && selectedCueNum !== null}
+						<button
+							type="button"
+							onclick={() => {
+								if (selectedCueId) void jumpToCueCard(selectedCueId);
+							}}
+							aria-label="Jump to selected cue #{selectedCueNum} in editor"
+							title="Jump to selected cue #{selectedCueNum} in editor"
+							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-violet-700/15 bg-violet-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-2 ring-violet-500/25 transition hover:bg-violet-700"
+						>
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2.2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								class="h-3.5 w-3.5 shrink-0"
+								aria-hidden="true"
+							>
+								<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+							</svg>
+							<span>Selected</span>
+							<span class="font-mono tabular-nums">#{selectedCueNum}</span>
+						</button>
+					{/if}
+
 					{#if mediaUrl && isPlayerScrolledOut && !floatPlayer}
 						{#if playingCueId}
 							<button
