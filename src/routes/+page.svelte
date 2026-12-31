@@ -1484,8 +1484,8 @@
 								onclick={() => {
 									if (playingCueId) void jumpToCueCard(playingCueId);
 								}}
-								aria-label="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
-								title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+								aria-label="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+								title="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 								class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-700/15 bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 							>
 								<svg
@@ -1499,17 +1499,16 @@
 									class="h-3.5 w-3.5 shrink-0"
 									aria-hidden="true"
 								>
-									<circle cx="12" cy="12" r="7" />
-									<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+									<circle cx="12" cy="12" r="9" />
 									<circle
 										cx="12"
 										cy="12"
-										r="1.5"
+										r="3"
 										fill="currentColor"
 										class={isPlaying ? 'animate-pulse' : ''}
 									/>
 								</svg>
-								<span>Locate</span>
+								<span>Active</span>
 								<span class="font-mono tabular-nums">#{cueIndexMap.get(playingCueId) ?? ''}</span>
 							</button>
 						{/if}
@@ -1749,8 +1748,8 @@
 											onclick={() => {
 												if (playingCueId) void jumpToCueCard(playingCueId);
 											}}
-											aria-label="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
-											title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+											aria-label="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+											title="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 											class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 										>
 											<svg
@@ -1764,17 +1763,16 @@
 												class="h-3.5 w-3.5 shrink-0"
 												aria-hidden="true"
 											>
-												<circle cx="12" cy="12" r="7" />
-												<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+												<circle cx="12" cy="12" r="9" />
 												<circle
 													cx="12"
 													cy="12"
-													r="1.5"
+													r="3"
 													fill="currentColor"
 													class={isPlaying ? 'animate-pulse' : ''}
 												/>
 											</svg>
-											<span>Locate</span>
+											<span>Active</span>
 											<span class="font-mono tabular-nums">
 												#{cueIndexMap.get(playingCueId) ?? ''}
 											</span>
@@ -2134,8 +2132,8 @@
 												onclick={() => {
 													if (playingCueId) void jumpToCueCard(playingCueId);
 												}}
-												aria-label="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
-												title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+												aria-label="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
+												title="Jump to active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 												class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 											>
 												<svg
@@ -2149,17 +2147,16 @@
 													class="h-3.5 w-3.5 shrink-0"
 													aria-hidden="true"
 												>
-													<circle cx="12" cy="12" r="7" />
-													<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+													<circle cx="12" cy="12" r="9" />
 													<circle
 														cx="12"
 														cy="12"
-														r="1.5"
+														r="3"
 														fill="currentColor"
 														class={isPlaying ? 'animate-pulse' : ''}
 													/>
 												</svg>
-												<span>Locate</span>
+												<span>Active</span>
 												<span class="font-mono tabular-nums">
 													#{cueIndexMap.get(playingCueId) ?? ''}
 												</span>
