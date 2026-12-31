@@ -44,6 +44,7 @@
 	type FilterMode = 'all' | 'issues' | 'errors' | 'warnings';
 	type IssueSeverity = 'error' | 'warning';
 	type IssueInspectorTab = 'all' | IssueSeverity;
+	type PlayerPinMode = 'off' | 'sticky' | 'float';
 
 	interface IssueDetailItem {
 		key: string;
@@ -99,6 +100,12 @@
 	let showQaThresholds = $state(false);
 	let showShortcuts = $state(false);
 	let hideVideoFrame = $state(false);
+	let playerPinMode = $state<PlayerPinMode>('off');
+	let actionBarHeight = $state(0);
+	let playerSectionHeight = $state(0);
+	let lastInlinePlayerHeight = $state(0);
+	let playerSlotEl: HTMLDivElement | undefined = $state();
+	let isPlayerScrolledOut = $state(false);
 	let filterMode = $state<FilterMode>('all');
 	let searchQuery = $state('');
 	let visibleLimit = $state(RENDER_STEP);
@@ -143,6 +150,7 @@
 	let issueModalTab = $state<IssueInspectorTab>('error');
 
 	let hasData = $derived(cues.length > 0 || mediaFile !== null);
+	let isFloating = $derived(playerPinMode === 'float' && isPlayerScrolledOut);
 
 	let statsMap = $derived(analyzeCueQuality(cues, thresholds));
 
@@ -374,6 +382,35 @@
 		return () => cancelAnimationFrame(rafId);
 	});
 
+	// Remember inline height before floating to prevent scroll jump
+	$effect(() => {
+		if (!isFloating && playerSectionHeight > 0) {
+			lastInlinePlayerHeight = playerSectionHeight;
+		}
+	});
+
+	// Detect when player slot scrolls above the sticky action bar in float mode
+	$effect(() => {
+		if (playerPinMode !== 'float' || !playerSlotEl) {
+			isPlayerScrolledOut = false;
+			return;
+		}
+
+		const threshold = actionBarHeight + 16;
+		const updateScrollState = () => {
+			if (!playerSlotEl) return;
+			isPlayerScrolledOut = playerSlotEl.getBoundingClientRect().bottom <= threshold;
+		};
+
+		updateScrollState();
+		window.addEventListener('scroll', updateScrollState, { passive: true });
+		window.addEventListener('resize', updateScrollState, { passive: true });
+		return () => {
+			window.removeEventListener('scroll', updateScrollState);
+			window.removeEventListener('resize', updateScrollState);
+		};
+	});
+
 	// Keep filter & inspector tab valid when error count changes
 	$effect(() => {
 		if (cuesWithErrorsCount === 0 && filterMode === 'errors') {
@@ -575,6 +612,7 @@
 		mediaError = false;
 		isPlaying = false;
 		hideVideoFrame = false;
+		isPlayerScrolledOut = false;
 		currentTimeMs = 0;
 		mediaDurationMs = 0;
 		waveformPeaks = null;
@@ -615,6 +653,7 @@
 		isPlaying = false;
 		hideVideoFrame = false;
 		showShortcuts = false;
+		isPlayerScrolledOut = false;
 		mediaDurationMs = 0;
 		currentTimeMs = 0;
 		waveformPeaks = null;
@@ -625,6 +664,7 @@
 
 	function clearWorkspace() {
 		clearMedia();
+		playerPinMode = 'off';
 		sourceName = '';
 		cues = [];
 		selectedCueId = null;
@@ -724,10 +764,19 @@
 		if (mediaUrl && seekMs !== undefined) {
 			seekToCue(seekMs);
 		}
-		document.getElementById(`cue-card-${cueId}`)?.scrollIntoView({
-			behavior: 'smooth',
-			block: 'center'
-		});
+		const cardEl = document.getElementById(`cue-card-${cueId}`);
+		if (cardEl) {
+			const topOffset =
+				actionBarHeight + (playerPinMode === 'sticky' ? playerSectionHeight : 0) + 24;
+			const rect = cardEl.getBoundingClientRect();
+			const visibleHeight = window.innerHeight - topOffset;
+			const targetTop =
+				window.scrollY +
+				rect.top -
+				topOffset -
+				Math.max(0, (visibleHeight - rect.height) / 2);
+			window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+		}
 	}
 
 	function setReadabilityWarnings(enabled: boolean) {
@@ -1284,6 +1333,7 @@
 		<div class="space-y-3.5">
 			<!-- Sticky Compact Action Bar -->
 			<div
+				bind:offsetHeight={actionBarHeight}
 				class="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
 			>
 				<!-- File Info & Inline Issue Pills -->
@@ -1425,175 +1475,311 @@
 
 			<!-- Optional Media Preview + Interactive Waveform Timeline -->
 			{#if mediaUrl}
-				<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-					<div
-						class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5 sm:px-4"
+				<div
+					bind:this={playerSlotEl}
+					style:min-height={isFloating && lastInlinePlayerHeight > 0
+						? `${lastInlinePlayerHeight}px`
+						: undefined}
+				>
+					<section
+						bind:offsetHeight={playerSectionHeight}
+						style:top={playerPinMode === 'sticky' ? `${actionBarHeight + 16}px` : undefined}
+						style:max-height={playerPinMode === 'sticky'
+							? `calc(100vh - ${actionBarHeight + 24}px)`
+							: undefined}
+						class="rounded-2xl border {isFloating
+							? 'fixed right-4 bottom-4 z-20 w-80 max-w-[calc(100vw-2rem)] overflow-hidden border-indigo-200 bg-white/95 shadow-2xl ring-1 ring-slate-900/10 backdrop-blur-sm sm:w-96'
+							: playerPinMode === 'sticky'
+								? 'sticky z-20 overflow-y-auto border-indigo-200/80 bg-white/95 shadow-md ring-1 ring-indigo-500/10 backdrop-blur-sm'
+								: 'overflow-hidden border-slate-200 bg-white shadow-xs'}"
 					>
-						<div class="flex min-w-0 flex-wrap items-center gap-2">
-							<div class="inline-flex items-center gap-1">
-								<button
-									type="button"
-									disabled={mediaError}
-									onclick={() => seekToCue(currentTimeMs - 2000)}
-									title="Back 2s (Alt+←)"
-									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-								>
-									−2s
-								</button>
-								<button
-									type="button"
-									disabled={mediaError}
-									onclick={togglePlayPause}
-									title="Play / Pause (Space)"
-									class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
-								>
-									{#if isPlaying}
-										<span>Pause</span>
-									{:else}
-										<span>Play</span>
-									{/if}
-								</button>
-								<button
-									type="button"
-									disabled={mediaError}
-									onclick={() => seekToCue(currentTimeMs + 2000)}
-									title="Forward 2s (Alt+→)"
-									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-								>
-									+2s
-								</button>
-							</div>
+						<div
+							class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 {isFloating
+								? 'px-2.5 py-2'
+								: 'px-3.5 py-2.5 sm:px-4'}"
+						>
+							<div class="flex min-w-0 flex-wrap items-center gap-2">
+								<div class="inline-flex items-center gap-1">
+									<button
+										type="button"
+										disabled={mediaError}
+										onclick={() => seekToCue(currentTimeMs - 2000)}
+										title="Back 2s (Alt+←)"
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+									>
+										−2s
+									</button>
+									<button
+										type="button"
+										disabled={mediaError}
+										onclick={togglePlayPause}
+										title="Play / Pause (Space)"
+										class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+									>
+										{#if isPlaying}
+											<span>Pause</span>
+										{:else}
+											<span>Play</span>
+										{/if}
+									</button>
+									<button
+										type="button"
+										disabled={mediaError}
+										onclick={() => seekToCue(currentTimeMs + 2000)}
+										title="Forward 2s (Alt+→)"
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+									>
+										+2s
+									</button>
+								</div>
 
-							<span
-								class="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800 ring-1 ring-slate-200 tabular-nums"
-							>
-								{formatShortTime(currentTimeMs)}
-								{#if mediaDurationMs > 0}
-									<span class="font-normal text-slate-400">
-										/ {formatShortTime(mediaDurationMs)}
+								<span
+									class="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800 ring-1 ring-slate-200 tabular-nums"
+								>
+									{formatShortTime(currentTimeMs)}
+									{#if mediaDurationMs > 0 && !isFloating}
+										<span class="font-normal text-slate-400">
+											/ {formatShortTime(mediaDurationMs)}
+										</span>
+									{/if}
+								</span>
+
+								{#if !isFloating}
+									<span
+										class="hidden max-w-48 truncate text-xs text-slate-500 md:inline"
+										title={mediaFile?.name}
+									>
+										{mediaFile?.name}
 									</span>
 								{/if}
-							</span>
-
-							<span
-								class="hidden max-w-48 truncate text-xs text-slate-500 md:inline"
-								title={mediaFile?.name}
-							>
-								{mediaFile?.name}
-							</span>
-						</div>
-
-						<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-							{#if playingCueId}
-								<button
-									type="button"
-									onclick={() => void jumpToCueCard(playingCueId)}
-									class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-								>
-									Locate #{cueIndexMap.get(playingCueId) ?? ''}
-								</button>
-							{/if}
-
-							{#if selectedJumpCueId}
-								<button
-									type="button"
-									onclick={() => {
-										if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
-									}}
-									title="Jump to selected cue in editor"
-									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-								>
-									Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
-								</button>
-							{/if}
-
-							<label class="flex items-center gap-1 text-[11px] text-slate-600">
-								<span class="sr-only">Playback speed</span>
-								<select
-									bind:value={playbackRate}
-									class="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700"
-								>
-									{#each SPEED_OPTIONS as spd (spd)}
-										<option value={spd}>{spd}×</option>
-									{/each}
-								</select>
-							</label>
-
-							{#if mediaKind === 'video' && !mediaError}
-								<button
-									type="button"
-									onclick={() => (hideVideoFrame = !hideVideoFrame)}
-									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-								>
-									{hideVideoFrame ? 'Show Video' : 'Hide Video'}
-								</button>
-							{/if}
-
-							<button
-								type="button"
-								aria-expanded={showShortcuts}
-								onclick={() => (showShortcuts = !showShortcuts)}
-								title="Keyboard shortcuts"
-								class="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition {showShortcuts
-									? 'border-slate-900 bg-slate-900 text-white'
-									: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}"
-							>
-								?
-							</button>
-
-							<button
-								type="button"
-								onclick={clearMedia}
-								class="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
-							>
-								Remove
-							</button>
-						</div>
-					</div>
-
-					{#if showShortcuts}
-						<div
-							class="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-100 bg-indigo-50/40 px-4 py-2 text-[11px] text-slate-600"
-						>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Space</kbd>
-								Play/Pause
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Shift+←/→</kbd>
-								±0.5s
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Alt+←/→</kbd>
-								±2s
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">[</kbd>
-								/
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">]</kbd>
-								Set selected cue In/Out
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl+Z/Y</kbd>
-								Undo/Redo
-							</span>
-						</div>
-					{/if}
-
-					<div class="p-3.5 sm:p-4">
-						{#if mediaError}
-							<div class="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
-								Your browser cannot play this video/audio codec directly. Try MP4 (H.264/AAC) or
-								WebM.
 							</div>
-						{:else if mediaKind === 'video'}
+
+							<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+								{#if isFloating}
+									<button
+										type="button"
+										onclick={() => (playerPinMode = 'sticky')}
+										title="Dock as sticky bar below toolbar"
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+									>
+										Sticky
+									</button>
+									<button
+										type="button"
+										onclick={() => (playerPinMode = 'off')}
+										title="Unpin floating preview (keeps media attached)"
+										aria-label="Unpin floating preview"
+										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+									>
+										Unpin
+									</button>
+								{:else}
+									{#if playingCueId}
+										<button
+											type="button"
+											onclick={() => void jumpToCueCard(playingCueId)}
+											class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+										>
+											Locate #{cueIndexMap.get(playingCueId) ?? ''}
+										</button>
+									{/if}
+
+									{#if selectedJumpCueId}
+										<button
+											type="button"
+											onclick={() => {
+												if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
+											}}
+											title="Jump to selected cue in editor"
+											class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+										>
+											Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
+										</button>
+									{/if}
+
+									<label class="flex items-center gap-1 text-[11px] text-slate-600">
+										<span class="sr-only">Playback speed</span>
+										<select
+											bind:value={playbackRate}
+											class="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700"
+										>
+											{#each SPEED_OPTIONS as spd (spd)}
+												<option value={spd}>{spd}×</option>
+											{/each}
+										</select>
+									</label>
+
+									{#if mediaKind === 'video' && !mediaError}
+										<button
+											type="button"
+											onclick={() => (hideVideoFrame = !hideVideoFrame)}
+											class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+										>
+											{hideVideoFrame ? 'Show Video' : 'Hide Video'}
+										</button>
+									{/if}
+
+									<div
+										role="group"
+										aria-label="Media player position"
+										class="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold"
+									>
+										<button
+											type="button"
+											aria-pressed={playerPinMode === 'off'}
+											onclick={() => (playerPinMode = 'off')}
+											title="Normal position (scrolls with page)"
+											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
+											'off'
+												? 'bg-slate-900 text-white'
+												: 'text-slate-600 hover:text-slate-900'}"
+										>
+											Normal
+										</button>
+										<button
+											type="button"
+											aria-pressed={playerPinMode === 'sticky'}
+											onclick={() => (playerPinMode = 'sticky')}
+											title="Stick player and waveform below toolbar while scrolling"
+											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
+											'sticky'
+												? 'bg-indigo-600 text-white'
+												: 'text-slate-600 hover:text-slate-900'}"
+										>
+											Sticky
+										</button>
+										<button
+											type="button"
+											aria-pressed={playerPinMode === 'float'}
+											onclick={() => (playerPinMode = 'float')}
+											title="Float compact preview in bottom-right corner when scrolled past"
+											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
+											'float'
+												? 'bg-indigo-600 text-white'
+												: 'text-slate-600 hover:text-slate-900'}"
+										>
+											Float
+										</button>
+									</div>
+
+									<button
+										type="button"
+										aria-expanded={showShortcuts}
+										onclick={() => (showShortcuts = !showShortcuts)}
+										title="Keyboard shortcuts"
+										class="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition {showShortcuts
+											? 'border-slate-900 bg-slate-900 text-white'
+											: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}"
+									>
+										?
+									</button>
+
+									<button
+										type="button"
+										onclick={clearMedia}
+										class="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
+									>
+										Remove
+									</button>
+								{/if}
+							</div>
+						</div>
+
+						{#if showShortcuts && !isFloating}
 							<div
-								class="relative overflow-hidden rounded-xl bg-slate-950 {hideVideoFrame
-									? 'hidden'
-									: 'block'}"
+								class="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-100 bg-indigo-50/40 px-4 py-2 text-[11px] text-slate-600"
 							>
-								<!-- svelte-ignore a11y_media_has_caption -->
-								<video
+								<span>
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Space</kbd>
+									Play/Pause
+								</span>
+								<span>
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Shift+←/→</kbd>
+									±0.5s
+								</span>
+								<span>
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Alt+←/→</kbd>
+									±2s
+								</span>
+								<span>
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">[</kbd>
+									/
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">]</kbd>
+									Set selected cue In/Out
+								</span>
+								<span>
+									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl+Z/Y</kbd>
+									Undo/Redo
+								</span>
+							</div>
+						{/if}
+
+						<div
+							class={isFloating
+								? 'p-2.5'
+								: playerPinMode === 'sticky'
+									? 'p-2.5 sm:p-3'
+									: 'p-3.5 sm:p-4'}
+						>
+							{#if mediaError}
+								<div class="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+									Your browser cannot play this video/audio codec directly. Try MP4 (H.264/AAC) or
+									WebM.
+								</div>
+							{:else if mediaKind === 'video'}
+								<div
+									class="relative overflow-hidden rounded-xl bg-slate-950 {hideVideoFrame
+										? 'hidden'
+										: 'block'}"
+								>
+									<!-- svelte-ignore a11y_media_has_caption -->
+									<video
+										bind:this={mediaEl}
+										src={mediaUrl}
+										controls
+										onloadedmetadata={(e) => {
+											const dur = e.currentTarget.duration;
+											if (Number.isFinite(dur) && dur > 0) mediaDurationMs = Math.round(dur * 1000);
+											e.currentTarget.playbackRate = playbackRate;
+										}}
+										onplay={() => (isPlaying = true)}
+										onpause={() => (isPlaying = false)}
+										onended={() => (isPlaying = false)}
+										ontimeupdate={(e) => {
+											currentTimeMs = Math.round(e.currentTarget.currentTime * 1000);
+										}}
+										onerror={() => (mediaError = true)}
+										class="mx-auto w-full object-contain {isFloating
+											? 'max-h-44 sm:max-h-52'
+											: playerPinMode === 'sticky'
+												? 'max-h-36 sm:max-h-44'
+												: 'max-h-64 sm:max-h-72'}"
+									></video>
+
+									{#if activeCueText}
+										<div
+											class="pointer-events-none absolute flex justify-center {isFloating
+												? 'inset-x-2 bottom-11'
+												: 'inset-x-4 bottom-12'}"
+										>
+											<p
+												class="bg-black/75 text-center font-medium whitespace-pre-line text-white shadow-md backdrop-blur-[2px] {isFloating
+													? 'max-w-full rounded-md px-2.5 py-1 text-xs leading-tight'
+													: 'max-w-xl rounded-lg px-3.5 py-1.5 text-sm leading-snug'}"
+											>
+												{activeCueText}
+											</p>
+										</div>
+									{/if}
+								</div>
+
+								{#if hideVideoFrame && activeCueText}
+									<div class="rounded-xl bg-slate-900 px-3.5 py-2 text-center">
+										<p class="text-sm leading-snug whitespace-pre-line text-white">{activeCueText}</p>
+									</div>
+								{/if}
+							{:else}
+								<audio
 									bind:this={mediaEl}
 									src={mediaUrl}
 									controls
@@ -1609,69 +1795,78 @@
 										currentTimeMs = Math.round(e.currentTarget.currentTime * 1000);
 									}}
 									onerror={() => (mediaError = true)}
-									class="mx-auto max-h-64 w-full object-contain sm:max-h-72"
-								></video>
-
+									class="w-full"
+								></audio>
 								{#if activeCueText}
-									<div class="pointer-events-none absolute inset-x-4 bottom-12 flex justify-center">
-										<p
-											class="max-w-xl rounded-lg bg-black/75 px-3.5 py-1.5 text-center text-sm leading-snug font-medium whitespace-pre-line text-white shadow-md backdrop-blur-[2px]"
-										>
-											{activeCueText}
-										</p>
+									<div class="mt-2 rounded-xl bg-slate-900 px-3.5 py-2 text-center">
+										<p class="text-sm whitespace-pre-line text-white">{activeCueText}</p>
 									</div>
 								{/if}
-							</div>
+							{/if}
 
-							{#if hideVideoFrame && activeCueText}
-								<div class="rounded-xl bg-slate-900 px-3.5 py-2 text-center">
-									<p class="text-sm leading-snug whitespace-pre-line text-white">{activeCueText}</p>
+							{#if !isFloating}
+								<div class={hideVideoFrame && !activeCueText && mediaKind === 'video' ? '' : 'mt-2.5'}>
+									<WaveformTimeline
+										{cues}
+										peaks={waveformPeaks}
+										{waveformLoading}
+										{waveformError}
+										{largeFileNotice}
+										{mediaDurationMs}
+										{currentTimeMs}
+										{selectedCueId}
+										onForceDecode={mediaFile ? handleForceDecode : undefined}
+										onSeek={seekToCue}
+										onSelectCue={selectCueFromTimeline}
+										onCueTimingCommit={handleWaveformCommit}
+									/>
 								</div>
 							{/if}
-						{:else}
-							<audio
-								bind:this={mediaEl}
-								src={mediaUrl}
-								controls
-								onloadedmetadata={(e) => {
-									const dur = e.currentTarget.duration;
-									if (Number.isFinite(dur) && dur > 0) mediaDurationMs = Math.round(dur * 1000);
-									e.currentTarget.playbackRate = playbackRate;
-								}}
-								onplay={() => (isPlaying = true)}
-								onpause={() => (isPlaying = false)}
-								onended={() => (isPlaying = false)}
-								ontimeupdate={(e) => {
-									currentTimeMs = Math.round(e.currentTarget.currentTime * 1000);
-								}}
-								onerror={() => (mediaError = true)}
-								class="w-full"
-							></audio>
-							{#if activeCueText}
-								<div class="mt-2 rounded-xl bg-slate-900 px-3.5 py-2 text-center">
-									<p class="text-sm whitespace-pre-line text-white">{activeCueText}</p>
+
+							{#if isFloating}
+								<div
+									class="flex items-center justify-between gap-2 {hideVideoFrame &&
+									!activeCueText &&
+									mediaKind === 'video'
+										? ''
+										: 'mt-2'}"
+								>
+									<div class="flex min-w-0 flex-wrap items-center gap-1.5">
+										{#if playingCueId}
+											<button
+												type="button"
+												onclick={() => void jumpToCueCard(playingCueId)}
+												class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+											>
+												Locate #{cueIndexMap.get(playingCueId) ?? ''}
+											</button>
+										{/if}
+										{#if selectedJumpCueId}
+											<button
+												type="button"
+												onclick={() => {
+													if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
+												}}
+												title="Jump to selected cue in editor"
+												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+											>
+												Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
+											</button>
+										{/if}
+									</div>
+									<button
+										type="button"
+										onclick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+										title="Scroll back to full player & waveform"
+										class="ml-auto shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+									>
+										↑ Top
+									</button>
 								</div>
 							{/if}
-						{/if}
-
-						<div class={hideVideoFrame && !activeCueText && mediaKind === 'video' ? '' : 'mt-2.5'}>
-							<WaveformTimeline
-								{cues}
-								peaks={waveformPeaks}
-								{waveformLoading}
-								{waveformError}
-								{largeFileNotice}
-								{mediaDurationMs}
-								{currentTimeMs}
-								{selectedCueId}
-								onForceDecode={mediaFile ? handleForceDecode : undefined}
-								onSeek={seekToCue}
-								onSelectCue={selectCueFromTimeline}
-								onCueTimingCommit={handleWaveformCommit}
-							/>
 						</div>
-					</div>
-				</section>
+					</section>
+				</div>
 			{/if}
 
 			<!-- Sync & Cleanup Toolbar + Export Panel -->
@@ -2674,7 +2869,9 @@
 	<div
 		role="status"
 		aria-live="polite"
-		class="fixed right-4 bottom-4 z-40 flex max-w-sm items-center gap-3 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-xs font-medium text-slate-800 shadow-lg ring-1 ring-slate-900/5"
+		class="fixed bottom-4 z-40 flex max-w-sm items-center gap-3 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-xs font-medium text-slate-800 shadow-lg ring-1 ring-slate-900/5 {isFloating
+			? 'left-4'
+			: 'right-4'}"
 	>
 		<span
 			class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-700"
