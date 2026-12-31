@@ -102,6 +102,7 @@
 	let showShortcuts = $state(false);
 	let hideVideoFrame = $state(false);
 	let floatPlayer = $state(false);
+	let stickyTop = $state(73);
 	let actionBarHeight = $state(0);
 	let playerSectionHeight = $state(0);
 	let lastInlinePlayerHeight = $state(0);
@@ -403,6 +404,25 @@
 		}
 	});
 
+	// Keep sticky action bar offset aligned beneath the layout navbar
+	$effect(() => {
+		const headerEl = document.querySelector('header');
+		if (!headerEl) return;
+
+		const updateNavbarOffset = () => {
+			const pos = getComputedStyle(headerEl).position;
+			stickyTop =
+				pos === 'sticky' || pos === 'fixed'
+					? Math.ceil(headerEl.getBoundingClientRect().height) + 8
+					: 8;
+		};
+
+		updateNavbarOffset();
+		const observer = new ResizeObserver(updateNavbarOffset);
+		observer.observe(headerEl);
+		return () => observer.disconnect();
+	});
+
 	// Detect when player slot scrolls above the sticky action bar
 	$effect(() => {
 		if (!mediaUrl || !playerSlotEl) {
@@ -410,7 +430,7 @@
 			return;
 		}
 
-		const threshold = actionBarHeight + 16;
+		const threshold = stickyTop + actionBarHeight + 8;
 		const updateScrollState = () => {
 			if (!playerSlotEl) return;
 			isPlayerScrolledOut = playerSlotEl.getBoundingClientRect().bottom <= threshold;
@@ -786,7 +806,7 @@
 		}
 		const cardEl = document.getElementById(`cue-card-${cueId}`);
 		if (cardEl) {
-			const topOffset = actionBarHeight + 24;
+			const topOffset = stickyTop + actionBarHeight + 16;
 			const rect = cardEl.getBoundingClientRect();
 			const visibleHeight = window.innerHeight - topOffset;
 			const targetTop =
@@ -1359,7 +1379,8 @@
 			<!-- Sticky Compact Action Bar -->
 			<div
 				bind:offsetHeight={actionBarHeight}
-				class="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
+				style:top="{stickyTop}px"
+				class="sticky z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
 			>
 				<!-- File Info & Inline Issue Pills -->
 				<div class="flex min-w-0 flex-wrap items-center gap-2">
