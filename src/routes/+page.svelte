@@ -73,6 +73,8 @@
 	let redoStack = $state<SubtitleCue[][]>([]);
 	let editSnapshot: SubtitleCue[] | null = null;
 	let selectedCueId = $state<string | null>(null);
+	let highlightedCueId = $state<string | null>(null);
+	let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Optional media preview & waveform state
 	let mediaFile = $state<File | null>(null);
@@ -388,9 +390,9 @@
 		}
 	});
 
-	// Detect when player slot scrolls above the sticky action bar in float mode
+	// Detect when player slot scrolls above the sticky action bar
 	$effect(() => {
-		if (!floatPlayer || !playerSlotEl) {
+		if (!mediaUrl || !playerSlotEl) {
 			isPlayerScrolledOut = false;
 			return;
 		}
@@ -429,6 +431,7 @@
 
 	onDestroy(() => {
 		if (toastTimer) clearTimeout(toastTimer);
+		if (highlightTimer) clearTimeout(highlightTimer);
 		waveformSeq++;
 		revokeMedia();
 	});
@@ -664,6 +667,11 @@
 	function clearWorkspace() {
 		clearMedia();
 		floatPlayer = false;
+		highlightedCueId = null;
+		if (highlightTimer) {
+			clearTimeout(highlightTimer);
+			highlightTimer = null;
+		}
 		sourceName = '';
 		cues = [];
 		selectedCueId = null;
@@ -775,6 +783,12 @@
 				Math.max(0, (visibleHeight - rect.height) / 2);
 			window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
 		}
+		highlightedCueId = cueId;
+		if (highlightTimer) clearTimeout(highlightTimer);
+		highlightTimer = setTimeout(() => {
+			highlightedCueId = null;
+			highlightTimer = null;
+		}, 1600);
 	}
 
 	function setReadabilityWarnings(enabled: boolean) {
@@ -1381,6 +1395,59 @@
 
 				<!-- Action Controls -->
 				<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+					{#if mediaUrl && isPlayerScrolledOut && !floatPlayer}
+						{#if selectedJumpCueId}
+							<button
+								type="button"
+								onclick={() => {
+									if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
+								}}
+								title="Jump to selected cue #{cueIndexMap.get(selectedJumpCueId) ?? ''} in editor"
+								class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-700/15 bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-2 ring-sky-500/20 transition hover:bg-sky-700"
+							>
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2.2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									class="h-3.5 w-3.5 shrink-0"
+									aria-hidden="true"
+								>
+									<circle cx="12" cy="12" r="7" />
+									<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+									<circle cx="12" cy="12" r="1.5" fill="currentColor" />
+								</svg>
+								<span>Jump to #{cueIndexMap.get(selectedJumpCueId) ?? ''}</span>
+							</button>
+						{/if}
+						<button
+							type="button"
+							onclick={() => (floatPlayer = true)}
+							title="Float compact media preview in bottom-right corner"
+							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-700/15 bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-2 ring-indigo-500/20 transition hover:bg-indigo-700"
+						>
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								class="h-3.5 w-3.5 shrink-0"
+								aria-hidden="true"
+							>
+								<rect width="20" height="14" x="2" y="5" rx="2" />
+								<rect width="8" height="5" x="12" y="12" rx="1" fill="currentColor" />
+							</svg>
+							<span class="hidden sm:inline">Float Player</span>
+							<span class="sm:hidden">Float</span>
+						</button>
+					{/if}
+
 					<div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
 						<button
 							type="button"
@@ -1482,7 +1549,7 @@
 					<section
 						bind:offsetHeight={playerSectionHeight}
 						class="overflow-hidden rounded-2xl border {isFloating
-							? 'fixed right-4 bottom-4 z-20 w-80 max-w-[calc(100vw-2rem)] border-indigo-200 bg-white/95 shadow-2xl ring-1 ring-slate-900/10 backdrop-blur-sm sm:w-96'
+							? 'fixed right-4 bottom-4 z-20 w-80 max-w-[calc(100vw-2rem)] border-indigo-300 bg-white/95 shadow-2xl ring-1 ring-indigo-900/10 backdrop-blur-sm sm:w-96'
 							: 'border-slate-200 bg-white shadow-xs'}"
 					>
 						<div
@@ -1553,7 +1620,7 @@
 										onclick={() => (floatPlayer = false)}
 										title="Unpin floating preview (keeps media attached)"
 										aria-label="Unpin floating preview"
-										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+										class="cursor-pointer rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 shadow-xs transition hover:bg-indigo-50 hover:text-indigo-900"
 									>
 										Unpin
 									</button>
@@ -1574,10 +1641,28 @@
 											onclick={() => {
 												if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
 											}}
-											title="Jump to selected cue in editor"
-											class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+											aria-label="Jump to selected cue #{cueIndexMap.get(selectedJumpCueId) ?? ''} in editor"
+											title="Jump to selected cue #{cueIndexMap.get(selectedJumpCueId) ?? ''} in editor"
+											class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-2 ring-sky-500/20 transition hover:bg-sky-700"
 										>
-											Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
+											<svg
+												xmlns="http://www.w3.org/2000/svg"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2.2"
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												class="h-3.5 w-3.5 shrink-0"
+												aria-hidden="true"
+											>
+												<circle cx="12" cy="12" r="7" />
+												<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+												<circle cx="12" cy="12" r="1.5" fill="currentColor" />
+											</svg>
+											<span class="hidden sm:inline">Jump to Cue</span>
+											<span class="sm:hidden">Jump</span>
+											<span class="font-mono">#{cueIndexMap.get(selectedJumpCueId) ?? ''}</span>
 										</button>
 									{/if}
 
@@ -1606,16 +1691,16 @@
 									<div
 										role="group"
 										aria-label="Media player position"
-										class="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold"
+										class="inline-flex items-center rounded-xl border border-indigo-300 bg-indigo-50/90 p-0.5 text-[11px] font-semibold shadow-xs ring-1 ring-indigo-500/15"
 									>
 										<button
 											type="button"
 											aria-pressed={!floatPlayer}
 											onclick={() => (floatPlayer = false)}
 											title="Normal position (scrolls with page)"
-											class="cursor-pointer rounded-md px-2 py-0.5 transition {!floatPlayer
-												? 'bg-slate-900 text-white'
-												: 'text-slate-600 hover:text-slate-900'}"
+											class="cursor-pointer rounded-lg px-2.5 py-1 transition {!floatPlayer
+												? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+												: 'text-slate-600 hover:bg-white/60 hover:text-slate-900'}"
 										>
 											Normal
 										</button>
@@ -1623,12 +1708,32 @@
 											type="button"
 											aria-pressed={floatPlayer}
 											onclick={() => (floatPlayer = true)}
-											title="Float compact preview in bottom-right corner when scrolled past"
-											class="cursor-pointer rounded-md px-2 py-0.5 transition {floatPlayer
-												? 'bg-indigo-600 text-white'
-												: 'text-slate-600 hover:text-slate-900'}"
+											title="Float compact mini-player in bottom-right corner when scrolled past"
+											class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 transition {floatPlayer
+												? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-700/20'
+												: 'text-indigo-700 hover:bg-indigo-100 hover:text-indigo-900'}"
 										>
-											Float
+											<svg
+												xmlns="http://www.w3.org/2000/svg"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												class="h-3.5 w-3.5 shrink-0"
+												aria-hidden="true"
+											>
+												<rect width="20" height="14" x="2" y="5" rx="2" />
+												<rect width="8" height="5" x="12" y="12" rx="1" fill="currentColor" />
+											</svg>
+											<span>Float</span>
+											{#if floatPlayer}
+												<span
+													class="h-1.5 w-1.5 rounded-full bg-emerald-300"
+													aria-hidden="true"
+												></span>
+											{/if}
 										</button>
 									</div>
 
@@ -1654,6 +1759,25 @@
 								{/if}
 							</div>
 						</div>
+
+						{#if floatPlayer && !isFloating}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 bg-indigo-50/80 px-3.5 py-1.5 text-[11px] text-indigo-800 sm:px-4"
+							>
+								<span class="inline-flex items-center gap-1.5 font-medium">
+									<span class="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true"></span>
+									Float mode is on — scroll down through your cues and this preview will float in the
+									bottom-right corner.
+								</span>
+								<button
+									type="button"
+									onclick={() => (floatPlayer = false)}
+									class="shrink-0 cursor-pointer font-semibold text-indigo-700 underline underline-offset-2 hover:text-indigo-950"
+								>
+									Turn off
+								</button>
+							</div>
+						{/if}
 
 						{#if showShortcuts && !isFloating}
 							<div
@@ -1798,7 +1922,7 @@
 											<button
 												type="button"
 												onclick={() => void jumpToCueCard(playingCueId)}
-												class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+												class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
 											>
 												Locate #{cueIndexMap.get(playingCueId) ?? ''}
 											</button>
@@ -1809,10 +1933,26 @@
 												onclick={() => {
 													if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
 												}}
-												title="Jump to selected cue in editor"
-												class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+												aria-label="Jump to selected cue #{cueIndexMap.get(selectedJumpCueId) ?? ''} in editor"
+												title="Jump to selected cue #{cueIndexMap.get(selectedJumpCueId) ?? ''} in editor"
+												class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-1 ring-sky-500/25 transition hover:bg-sky-700"
 											>
-												Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
+												<svg
+													xmlns="http://www.w3.org/2000/svg"
+													viewBox="0 0 24 24"
+													fill="none"
+													stroke="currentColor"
+													stroke-width="2.2"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													class="h-3 w-3 shrink-0"
+													aria-hidden="true"
+												>
+													<circle cx="12" cy="12" r="7" />
+													<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+													<circle cx="12" cy="12" r="1.5" fill="currentColor" />
+												</svg>
+												<span>Jump to #{cueIndexMap.get(selectedJumpCueId) ?? ''}</span>
 											</button>
 										{/if}
 									</div>
@@ -1820,7 +1960,7 @@
 										type="button"
 										onclick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
 										title="Scroll back to full player & waveform"
-										class="ml-auto shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+										class="ml-auto shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
 									>
 										↑ Top
 									</button>
@@ -2636,15 +2776,18 @@
 						{const hasError = $derived(cueIssues.some((i) => i.severity === 'error'))}
 						<div
 							id="cue-card-{cue.id}"
-							class="rounded-2xl border border-l-4 bg-white p-3 shadow-xs transition {isPlayingCue
-								? 'border-indigo-300 border-l-indigo-600 bg-indigo-50/25 ring-1 ring-indigo-500/15'
-								: isSelected
-									? 'border-indigo-200 border-l-indigo-400'
-									: hasError
-										? 'border-red-200 border-l-red-500 bg-red-50/20'
-										: cueIssues.length > 0
-											? 'border-amber-200 border-l-amber-400 bg-amber-50/15'
-											: 'border-slate-200 border-l-slate-200 hover:border-slate-300'}"
+							class="rounded-2xl border border-l-4 bg-white p-3 shadow-xs transition {highlightedCueId ===
+							cue.id
+								? 'border-sky-400 border-l-sky-600 bg-sky-50/50 ring-2 ring-sky-500/40 ring-offset-1'
+								: isPlayingCue
+									? 'border-indigo-300 border-l-indigo-600 bg-indigo-50/25 ring-1 ring-indigo-500/15'
+									: isSelected
+										? 'border-indigo-200 border-l-indigo-400'
+										: hasError
+											? 'border-red-200 border-l-red-500 bg-red-50/20'
+											: cueIssues.length > 0
+												? 'border-amber-200 border-l-amber-400 bg-amber-50/15'
+												: 'border-slate-200 border-l-slate-200 hover:border-slate-300'}"
 						>
 							<div class="flex flex-col gap-2.5 md:flex-row md:items-start">
 								<!-- Index & Timings -->
