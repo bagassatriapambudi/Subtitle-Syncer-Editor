@@ -318,6 +318,12 @@
 
 	let cueIndexMap = $derived(new Map(cues.map((cue, i) => [cue.id, i + 1])));
 
+	let selectedJumpCueId = $derived(
+		selectedCueId && selectedCueId !== playingCueId && cueIndexMap.has(selectedCueId)
+			? selectedCueId
+			: null
+	);
+
 	let driftCueA = $derived(cues.find((c) => c.id === driftCueAId) ?? null);
 	let driftCueB = $derived(cues.find((c) => c.id === driftCueBId) ?? null);
 
@@ -701,12 +707,6 @@
 		if (filteredPos >= visibleLimit) {
 			visibleLimit = filteredPos + 20;
 		}
-		requestAnimationFrame(() => {
-			document.getElementById(`cue-card-${cueId}`)?.scrollIntoView({
-				behavior: 'smooth',
-				block: 'nearest'
-			});
-		});
 	}
 
 	async function jumpToCueCard(cueId: string, seekMs?: number) {
@@ -1491,6 +1491,19 @@
 									class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
 								>
 									Locate #{cueIndexMap.get(playingCueId) ?? ''}
+								</button>
+							{/if}
+
+							{#if selectedJumpCueId}
+								<button
+									type="button"
+									onclick={() => {
+										if (selectedJumpCueId) void jumpToCueCard(selectedJumpCueId);
+									}}
+									title="Jump to selected cue in editor"
+									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+								>
+									Jump #{cueIndexMap.get(selectedJumpCueId) ?? ''}
 								</button>
 							{/if}
 
