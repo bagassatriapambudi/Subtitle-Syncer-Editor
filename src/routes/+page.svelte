@@ -64,24 +64,14 @@
 	let subInputEl: HTMLInputElement | undefined = $state();
 	let mediaInputEl: HTMLInputElement | undefined = $state();
 	let mediaEl: HTMLMediaElement | undefined = $state();
-	let pasteTextareaEl: HTMLTextAreaElement | undefined = $state();
-	let moreMenuEl: HTMLDivElement | undefined = $state();
 
-	// Subtitle & revision tracking state
+	// Subtitle state
 	let sourceName = $state('');
 	let sourceFormat = $state<SubtitleFormat>('srt');
 	let cues = $state<SubtitleCue[]>([]);
 	let undoStack = $state<SubtitleCue[][]>([]);
 	let redoStack = $state<SubtitleCue[][]>([]);
-	let undoRevStack: number[] = [];
-	let redoRevStack: number[] = [];
-	let nextRevId = 1;
-	let currentRevId = $state(0);
-	let savedRevId = $state(0);
-	let hasExportedOnce = $state(false);
 	let editSnapshot: SubtitleCue[] | null = null;
-	let editingCueId = $state<string | null>(null);
-	let lastTimecodeError = false;
 	let selectedCueId = $state<string | null>(null);
 
 	// Optional media preview & waveform state
@@ -93,8 +83,6 @@
 	let currentTimeMs = $state(0);
 	let isPlaying = $state(false);
 	let playbackRate = $state(1);
-	let autoScroll = $state(true);
-	let lastAutoScrolledCueId = '';
 
 	let waveformPeaks = $state<Float32Array | null>(null);
 	let waveformLoading = $state(false);
@@ -102,13 +90,11 @@
 	let largeFileNotice = $state<{ sizeLabel: string; canForce: boolean } | null>(null);
 	let waveformSeq = 0;
 
-	// Workspace UI state (tools drawer starts collapsed for a cleaner editing view)
+	// Workspace UI state
 	let isDragging = $state(false);
 	let dragDepth = 0;
 	let activeToolTab = $state<ToolTab>('shift');
-	let showToolsPanel = $state(false);
-	let showMoreMenu = $state(false);
-	let showExportModal = $state(false);
+	let showToolsPanel = $state(true);
 	let showExportAdvanced = $state(false);
 	let showQaThresholds = $state(false);
 	let showShortcuts = $state(false);
@@ -118,9 +104,7 @@
 	let visibleLimit = $state(RENDER_STEP);
 	let statusMessage = $state<string | null>(null);
 	let errorMessage = $state<string | null>(null);
-	let exportCopied = $state(false);
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
-	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// Optional readability checks (default off) & configurable QA thresholds
 	let showReadabilityWarnings = $state(false);
@@ -149,13 +133,8 @@
 	let exportCrlf = $state(false);
 	let exportBom = $state(false);
 
-	// Modals
+	// Leave guard
 	let showLeaveModal = $state(false);
-	let showClearModal = $state(false);
-	let showPasteModal = $state(false);
-	let pasteText = $state('');
-	let pasteFilename = $state('pasted-subtitle.srt');
-	let pasteError = $state<string | null>(null);
 	let pendingTarget = $state<URL | null>(null);
 	let bypassLeaveGuard = false;
 
@@ -163,7 +142,8 @@
 	let showIssueModal = $state(false);
 	let issueModalTab = $state<IssueInspectorTab>('error');
 
-	let isDirty = $derived(cues.length > 0 && currentRevId !== savedRevId);
+	let hasData = $derived(cues.length > 0 || mediaFile !== null);
+
 	let statsMap = $derived(analyzeCueQuality(cues, thresholds));
 
 	function getCueIssues(cueId: string) {
@@ -276,12 +256,6 @@
 		return counts;
 	});
 
-	let modalHasOverlap = $derived(issueDetails.some((item) => item.kind === 'overlap'));
-	let modalHasShort = $derived(issueDetails.some((item) => item.kind === 'too-short'));
-	let modalHasLineIssue = $derived(
-		issueDetails.some((item) => item.kind === 'long-line' || item.kind === 'too-many-lines')
-	);
-
 	let projectSummary = $derived.by(() => {
 		if (cues.length === 0) return { spanMs: 0, avgCps: 0 };
 		let minStart = Number.POSITIVE_INFINITY;
@@ -319,40 +293,7 @@
 		});
 	});
 
-	let cueIndexMap = $derived(new Map(cues.map((cue, i) => [cue.id, i + 1])));
 	let displayedCues = $derived(filteredCues.slice(0, visibleLimit));
-
-	interface DisplayedCueRow {
-		cue: SubtitleCue;
-		posNum: number;
-		canMergeNext: boolean;
-		isSelected: boolean;
-		isPlayingCue: boolean;
-		cueIssues: ReturnType<typeof getCueIssues>;
-		hasError: boolean;
-		cps: number;
-		maxLineLength: number;
-	}
-
-	let displayedCueRows = $derived.by<DisplayedCueRow[]>(() =>
-		displayedCues.map((cue) => {
-			const posNum = cueIndexMap.get(cue.id) ?? 0;
-			const cueIssues = getCueIssues(cue.id);
-			const stats = statsMap.get(cue.id);
-			return {
-				cue,
-				posNum,
-				canMergeNext: posNum > 0 && posNum < cues.length,
-				isSelected: selectedCueId === cue.id,
-				isPlayingCue:
-					Boolean(mediaUrl) && cue.startMs <= currentTimeMs && currentTimeMs <= cue.endMs,
-				cueIssues,
-				hasError: cueIssues.some((i) => i.severity === 'error'),
-				cps: stats?.cps ?? 0,
-				maxLineLength: stats?.maxLineLength ?? 0
-			};
-		})
-	);
 
 	let findPreview = $derived(
 		countMatchesInCues(cues, {
@@ -375,26 +316,12 @@
 		return cues.find((c) => c.startMs <= currentTimeMs && currentTimeMs <= c.endMs)?.id ?? null;
 	});
 
-	let isShiftValid = $derived(Number.isFinite(shiftMsInput) && Math.round(shiftMsInput) !== 0);
-	let shiftDirectionHint = $derived.by(() => {
-		if (!isShiftValid)
-			return 'Enter a non-zero millisecond value (negative = earlier, positive = later).';
-		const rounded = Math.round(shiftMsInput);
-		return rounded > 0
-			? `All ${cues.length} cues will move +${rounded} ms later.`
-			: `All ${cues.length} cues will move ${rounded} ms earlier.`;
-	});
-
-	let activeFpsPreset = $derived(
-		FPS_PRESETS.find((p) => p.id === selectedFpsPreset) ?? FPS_PRESETS[0]
-	);
-	let activeFpsFactor = $derived(activeFpsPreset.srcFps / activeFpsPreset.dstFps);
+	let cueIndexMap = $derived(new Map(cues.map((cue, i) => [cue.id, i + 1])));
 
 	let driftCueA = $derived(cues.find((c) => c.id === driftCueAId) ?? null);
 	let driftCueB = $derived(cues.find((c) => c.id === driftCueBId) ?? null);
 
 	let driftPreview = $derived.by(() => {
-		if (cues.length < 2) return null;
 		if (!driftCueA || !driftCueB) return null;
 		const t1 = parseTimecode(driftTargetAInput);
 		const t2 = parseTimecode(driftTargetBInput);
@@ -409,8 +336,6 @@
 		});
 	});
 
-	let canApplyDrift = $derived(Boolean(driftPreview && !('error' in driftPreview)));
-
 	let resolvedExportName = $derived(
 		ensureExtension(
 			exportBaseName.trim() || `${stripExtension(sourceName || 'subtitles') || 'subtitles'}-synced`,
@@ -420,11 +345,6 @@
 
 	let exportEncodingSummary = $derived(
 		`${exportCrlf ? 'CRLF' : 'LF'} · ${exportBom ? 'UTF-8 BOM' : 'UTF-8'}`
-	);
-
-	let hasActiveFilter = $derived(filterMode !== 'all' || searchQuery.trim().length > 0);
-	let hasFilterOptions = $derived(
-		cuesWithErrorsCount > 0 || showReadabilityWarnings || filterMode !== 'all'
 	);
 
 	// Sync playback rate whenever element or speed selector updates
@@ -448,26 +368,6 @@
 		return () => cancelAnimationFrame(rafId);
 	});
 
-	// Optional auto-scroll to keep the currently playing cue visible
-	$effect(() => {
-		const activeId = playingCueId;
-		if (!autoScroll || !isPlaying || !activeId || editingCueId) return;
-		if (activeId === lastAutoScrolledCueId) return;
-		lastAutoScrolledCueId = activeId;
-
-		const filteredPos = filteredCues.findIndex((c) => c.id === activeId);
-		if (filteredPos === -1) return;
-		if (filteredPos >= visibleLimit) {
-			visibleLimit = filteredPos + 20;
-		}
-		requestAnimationFrame(() => {
-			document.getElementById(`cue-card-${activeId}`)?.scrollIntoView({
-				behavior: 'smooth',
-				block: 'nearest'
-			});
-		});
-	});
-
 	// Keep filter & inspector tab valid when error count changes
 	$effect(() => {
 		if (cuesWithErrorsCount === 0 && filterMode === 'errors') {
@@ -487,13 +387,12 @@
 
 	onDestroy(() => {
 		if (toastTimer) clearTimeout(toastTimer);
-		if (copyTimer) clearTimeout(copyTimer);
 		waveformSeq++;
 		revokeMedia();
 	});
 
 	beforeNavigate(({ to, willUnload, cancel }) => {
-		if (bypassLeaveGuard || !isDirty) return;
+		if (bypassLeaveGuard || !hasData) return;
 
 		if (willUnload) {
 			cancel();
@@ -531,25 +430,10 @@
 		}
 	}
 
-	function resetHistory() {
-		undoStack = [];
-		redoStack = [];
-		undoRevStack = [];
-		redoRevStack = [];
-		nextRevId = 1;
-		currentRevId = 0;
-		savedRevId = 0;
-		hasExportedOnce = false;
-	}
-
 	function pushHistory(snapshot: SubtitleCue[]) {
-		const trimmedUndo = undoStack.length >= MAX_HISTORY ? undoStack.slice(1) : undoStack;
-		const trimmedRevs = undoRevStack.length >= MAX_HISTORY ? undoRevStack.slice(1) : undoRevStack;
-		undoStack = [...trimmedUndo, snapshot];
-		undoRevStack = [...trimmedRevs, currentRevId];
+		const next = undoStack.length >= MAX_HISTORY ? undoStack.slice(1) : undoStack;
+		undoStack = [...next, snapshot];
 		redoStack = [];
-		redoRevStack = [];
-		currentRevId = nextRevId++;
 	}
 
 	function commitCues(next: SubtitleCue[], message?: string) {
@@ -562,13 +446,9 @@
 	function undo() {
 		if (undoStack.length === 0) return;
 		const prev = undoStack[undoStack.length - 1];
-		const prevRev = undoRevStack[undoRevStack.length - 1];
 		undoStack = undoStack.slice(0, -1);
-		undoRevStack = undoRevStack.slice(0, -1);
 		redoStack = [...redoStack, cloneCues(cues)];
-		redoRevStack = [...redoRevStack, currentRevId];
 		cues = prev;
-		currentRevId = prevRev;
 		showToast('Undid last change.');
 		errorMessage = null;
 	}
@@ -576,35 +456,16 @@
 	function redo() {
 		if (redoStack.length === 0) return;
 		const next = redoStack[redoStack.length - 1];
-		const nextRev = redoRevStack[redoRevStack.length - 1];
 		redoStack = redoStack.slice(0, -1);
-		redoRevStack = redoRevStack.slice(0, -1);
 		undoStack = [...undoStack, cloneCues(cues)];
-		undoRevStack = [...undoRevStack, currentRevId];
 		cues = next;
-		currentRevId = nextRev;
 		showToast('Redid change.');
 		errorMessage = null;
 	}
 
 	function selectToolTab(tab: ToolTab) {
-		if (showToolsPanel && activeToolTab === tab) {
-			showToolsPanel = false;
-		} else {
-			activeToolTab = tab;
-			showToolsPanel = true;
-		}
-	}
-
-	function openExportModal() {
-		showMoreMenu = false;
-		showExportModal = true;
-	}
-
-	function handleWindowClick(e: MouseEvent) {
-		if (showMoreMenu && moreMenuEl && !moreMenuEl.contains(e.target as Node)) {
-			showMoreMenu = false;
-		}
+		activeToolTab = tab;
+		showToolsPanel = true;
 	}
 
 	function initDriftDefaults(loadedCues: SubtitleCue[], fmt: SubtitleFormat) {
@@ -623,11 +484,11 @@
 		}
 	}
 
-	function loadParsedText(text: string, filename: string): boolean {
+	function loadParsedText(text: string, filename: string) {
 		const parsed = parseSubtitle(text, filename);
 		if (parsed.cues.length === 0) {
 			errorMessage = 'No valid subtitle cues found in this file.';
-			return false;
+			return;
 		}
 
 		sourceName = filename;
@@ -637,20 +498,17 @@
 		exportCrlf = parsed.format === 'srt';
 		cues = parsed.cues;
 		selectedCueId = parsed.cues[0]?.id ?? null;
-		resetHistory();
+		undoStack = [];
+		redoStack = [];
 		visibleLimit = RENDER_STEP;
 		filterMode = 'all';
 		searchQuery = '';
 		errorMessage = null;
-		lastAutoScrolledCueId = '';
-		showToolsPanel = false;
-		showMoreMenu = false;
 		initDriftDefaults(parsed.cues, parsed.format);
 
 		const skippedNote =
 			parsed.skippedBlocks > 0 ? ` (${parsed.skippedBlocks} invalid block(s) skipped)` : '';
 		showToast(`Loaded ${parsed.cues.length} cues as ${parsed.format.toUpperCase()}${skippedNote}.`);
-		return true;
 	}
 
 	async function handleSubtitleFiles(fileList: FileList | null) {
@@ -666,31 +524,6 @@
 
 	function handleLoadSample() {
 		loadParsedText(SAMPLE_SRT, 'sample-demo.srt');
-	}
-
-	async function openPasteModal() {
-		pasteError = null;
-		showPasteModal = true;
-		await tick();
-		pasteTextareaEl?.focus();
-	}
-
-	function handlePasteSubmit() {
-		const trimmed = pasteText.trim();
-		if (!trimmed) {
-			pasteError = 'Paste .srt or .vtt subtitle text first.';
-			return;
-		}
-		const name = pasteFilename.trim() || 'pasted-subtitle.srt';
-		const parsed = parseSubtitle(trimmed, name);
-		if (parsed.cues.length === 0) {
-			pasteError = 'No valid subtitle cues found. Check that timestamps follow SRT or VTT format.';
-			return;
-		}
-		loadParsedText(trimmed, name);
-		showPasteModal = false;
-		pasteText = '';
-		pasteError = null;
 	}
 
 	function formatSizeMb(bytes: number): string {
@@ -742,7 +575,6 @@
 		waveformError = null;
 		waveformLoading = false;
 		largeFileNotice = null;
-		lastAutoScrolledCueId = '';
 
 		mediaFile = file;
 		mediaUrl = URL.createObjectURL(file);
@@ -776,52 +608,34 @@
 		mediaError = false;
 		isPlaying = false;
 		hideVideoFrame = false;
+		showShortcuts = false;
 		mediaDurationMs = 0;
 		currentTimeMs = 0;
 		waveformPeaks = null;
 		waveformLoading = false;
 		waveformError = null;
 		largeFileNotice = null;
-		lastAutoScrolledCueId = '';
 	}
 
-	function requestClearWorkspace() {
-		showMoreMenu = false;
-		if (isDirty) {
-			showClearModal = true;
-			return;
-		}
-		clearWorkspace(true);
-	}
-
-	function clearWorkspace(notify = false) {
-		showClearModal = false;
+	function clearWorkspace() {
 		clearMedia();
 		sourceName = '';
 		cues = [];
 		selectedCueId = null;
-		editingCueId = null;
-		editSnapshot = null;
-		resetHistory();
+		undoStack = [];
+		redoStack = [];
 		errorMessage = null;
 		searchQuery = '';
 		findQuery = '';
 		replaceQuery = '';
 		filterMode = 'all';
 		showIssueModal = false;
-		showExportModal = false;
-		showMoreMenu = false;
-		showShortcuts = false;
-		showToolsPanel = false;
+		showToolsPanel = true;
 		showExportAdvanced = false;
 		showQaThresholds = false;
 		isDragging = false;
 		dragDepth = 0;
-		if (notify) {
-			showToast('Workspace cleared.');
-		} else {
-			dismissToast();
-		}
+		dismissToast();
 	}
 
 	function hasFilesInDrag(e: DragEvent): boolean {
@@ -829,25 +643,25 @@
 	}
 
 	function handleWindowDragEnter(e: DragEvent) {
-		if (!hasFilesInDrag(e)) return;
+		if (cues.length === 0 || !hasFilesInDrag(e)) return;
 		e.preventDefault();
 		dragDepth++;
 		isDragging = true;
 	}
 
 	function handleWindowDragOver(e: DragEvent) {
-		if (!hasFilesInDrag(e)) return;
+		if (cues.length === 0 || !hasFilesInDrag(e)) return;
 		e.preventDefault();
 	}
 
 	function handleWindowDragLeave(e: DragEvent) {
-		if (!hasFilesInDrag(e)) return;
+		if (cues.length === 0 || !hasFilesInDrag(e)) return;
 		dragDepth = Math.max(0, dragDepth - 1);
 		if (dragDepth === 0) isDragging = false;
 	}
 
 	async function handleWindowDrop(e: DragEvent) {
-		if (!hasFilesInDrag(e)) return;
+		if (cues.length === 0 || !hasFilesInDrag(e)) return;
 		e.preventDefault();
 		dragDepth = 0;
 		isDragging = false;
@@ -876,7 +690,6 @@
 	function seekToCue(ms: number) {
 		const clamped = Math.max(0, ms);
 		currentTimeMs = clamped;
-		lastAutoScrolledCueId = '';
 		if (mediaEl) {
 			mediaEl.currentTime = clamped / 1000;
 		}
@@ -915,18 +728,6 @@
 			behavior: 'smooth',
 			block: 'center'
 		});
-	}
-
-	function jumpToNextIssue() {
-		const issueCueIds = cues.filter((c) => getCueIssues(c.id).length > 0).map((c) => c.id);
-		if (issueCueIds.length === 0) {
-			showToast('No issues found with current checks.');
-			return;
-		}
-		const currentPos = selectedCueId ? issueCueIds.indexOf(selectedCueId) : -1;
-		const nextId = issueCueIds[(currentPos + 1) % issueCueIds.length];
-		const nextCue = cues.find((c) => c.id === nextId);
-		void jumpToCueCard(nextId, nextCue?.startMs);
 	}
 
 	function setReadabilityWarnings(enabled: boolean) {
@@ -989,19 +790,6 @@
 		commitCues(next, `Shifted all ${cues.length} cues by ${label}.`);
 	}
 
-	function useSelectedCueForDrift(point: 'A' | 'B') {
-		if (!selectedCueId) return;
-		const cue = cues.find((c) => c.id === selectedCueId);
-		if (!cue) return;
-		if (point === 'A') {
-			driftCueAId = cue.id;
-			driftTargetAInput = formatTimecode(cue.startMs, sourceFormat);
-		} else {
-			driftCueBId = cue.id;
-			driftTargetBInput = formatTimecode(cue.startMs, sourceFormat);
-		}
-	}
-
 	function handleApplyDrift() {
 		if (!driftCueA || !driftCueB) {
 			errorMessage = 'Select both Point A and Point B cues.';
@@ -1045,7 +833,6 @@
 	}
 
 	function handleReplaceAll() {
-		if (!findQuery || findPreview.error || findPreview.matchCount === 0) return;
 		const res = findAndReplaceCues(cues, {
 			find: findQuery,
 			replace: replaceQuery,
@@ -1115,39 +902,14 @@
 
 	function beginCueEdit(cueId: string) {
 		selectedCueId = cueId;
-		editingCueId = cueId;
 		if (!editSnapshot) {
 			editSnapshot = cloneCues(cues);
 		}
 	}
 
-	function cancelCueEdit(
-		cueId: string,
-		field: 'start' | 'end' | 'text',
-		el: HTMLInputElement | HTMLTextAreaElement
-	) {
-		const current = cues.find((c) => c.id === cueId);
-		if (current) {
-			el.value =
-				field === 'text'
-					? current.text
-					: formatTimecode(field === 'start' ? current.startMs : current.endMs, sourceFormat);
-		}
-		editSnapshot = null;
-		editingCueId = null;
-		el.blur();
-	}
-
-	function finishCueEdit(
-		cueId: string,
-		field: 'start' | 'end' | 'text',
-		rawVal: string,
-		el?: HTMLInputElement | HTMLTextAreaElement
-	) {
+	function finishCueEdit(cueId: string, field: 'start' | 'end' | 'text', rawVal: string) {
 		const before = editSnapshot;
 		editSnapshot = null;
-		editingCueId = null;
-		lastTimecodeError = false;
 
 		const idx = cues.findIndex((c) => c.id === cueId);
 		if (idx === -1) return;
@@ -1163,19 +925,11 @@
 
 		const parsed = parseTimecode(rawVal);
 		if (parsed === null) {
-			lastTimecodeError = true;
-			errorMessage =
-				'Invalid timecode format. Use HH:MM:SS,mmm or MM:SS.mmm. Reverted to previous value.';
-			if (el) {
-				const fallbackMs = cues[idx][field === 'start' ? 'startMs' : 'endMs'];
-				el.value = formatTimecode(fallbackMs, sourceFormat);
-			}
+			errorMessage = 'Invalid timecode format. Use HH:MM:SS,mmm or MM:SS.mmm.';
 			return;
 		}
 
-		const prevMs =
-			before?.[idx]?.[field === 'start' ? 'startMs' : 'endMs'] ??
-			cues[idx][field === 'start' ? 'startMs' : 'endMs'];
+		const prevMs = before?.[idx]?.[field === 'start' ? 'startMs' : 'endMs'];
 		if (prevMs !== parsed) {
 			if (before) pushHistory(before);
 			cues = cues.map((c, i) =>
@@ -1203,7 +957,7 @@
 		const newCue: SubtitleCue = { id: makeCueId(), startMs, endMs, text: '' };
 		const next = [...cues.slice(0, idx + 1), newCue, ...cues.slice(idx + 1)];
 		selectedCueId = newCue.id;
-		commitCues(next, 'Inserted new cue below.');
+		commitCues(next, 'Inserted new cue.');
 	}
 
 	function handleSplitCue(cueId: string) {
@@ -1228,7 +982,7 @@
 
 	function deleteCue(cueId: string) {
 		const next = cues.filter((c) => c.id !== cueId);
-		commitCues(next, 'Deleted cue (Undo available).');
+		commitCues(next, 'Deleted cue.');
 		if (selectedCueId === cueId) selectedCueId = next[0]?.id ?? null;
 		if (driftCueAId === cueId) driftCueAId = next[0]?.id ?? '';
 		if (driftCueBId === cueId) driftCueBId = next[next.length - 1]?.id ?? '';
@@ -1256,9 +1010,6 @@
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-		savedRevId = currentRevId;
-		hasExportedOnce = true;
-		showExportModal = false;
 		showToast(`Exported ${cues.length} cues as ${resolvedExportName}.`);
 	}
 
@@ -1266,12 +1017,6 @@
 		if (cues.length === 0) return;
 		try {
 			await navigator.clipboard.writeText(buildExportContent());
-			exportCopied = true;
-			if (copyTimer) clearTimeout(copyTimer);
-			copyTimer = setTimeout(() => {
-				exportCopied = false;
-				copyTimer = null;
-			}, 2000);
 			showToast(`Copied ${exportFormat.toUpperCase()} output (${cues.length} cues) to clipboard.`);
 		} catch {
 			errorMessage = 'Clipboard access denied by browser. Use Download instead.';
@@ -1279,21 +1024,6 @@
 	}
 
 	function handleWindowKeydown(e: KeyboardEvent) {
-		if (showPasteModal) {
-			if (e.key === 'Escape') showPasteModal = false;
-			return;
-		}
-
-		if (showExportModal) {
-			if (e.key === 'Escape') showExportModal = false;
-			return;
-		}
-
-		if (showClearModal) {
-			if (e.key === 'Escape') showClearModal = false;
-			return;
-		}
-
 		if (showIssueModal) {
 			if (e.key === 'Escape') showIssueModal = false;
 			return;
@@ -1304,11 +1034,6 @@
 			return;
 		}
 
-		if (showMoreMenu && e.key === 'Escape') {
-			showMoreMenu = false;
-			return;
-		}
-
 		if (showShortcuts && e.key === 'Escape') {
 			showShortcuts = false;
 			return;
@@ -1316,23 +1041,6 @@
 
 		const target = e.target as HTMLElement | null;
 		const tag = target?.tagName?.toLowerCase();
-
-		// Ctrl/Cmd+S exports immediately (committing active cue edit first)
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-			if (cues.length === 0) return;
-			e.preventDefault();
-			if (
-				target &&
-				(tag === 'input' || tag === 'textarea') &&
-				target.closest('[data-cue-editor]')
-			) {
-				target.blur();
-				if (lastTimecodeError) return;
-			}
-			handleExport();
-			return;
-		}
-
 		if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
 			return;
 		}
@@ -1400,7 +1108,6 @@
 </script>
 
 <svelte:window
-	onclick={handleWindowClick}
 	onkeydown={handleWindowKeydown}
 	ondragenter={handleWindowDragEnter}
 	ondragover={handleWindowDragOver}
@@ -1430,8 +1137,8 @@
 	}}
 />
 
-<!-- Full-window drop overlay -->
-{#if isDragging}
+<!-- Full-window drop overlay when file is already attached -->
+{#if isDragging && cues.length > 0}
 	<div
 		class="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-indigo-950/30 p-6 backdrop-blur-[2px]"
 	>
@@ -1457,12 +1164,9 @@
 					<line x1="12" x2="12" y1="3" y2="15" />
 				</svg>
 			</div>
-			<p class="text-base font-bold text-slate-900">
-				{cues.length === 0 ? 'Drop subtitle or media file' : 'Drop to load or attach'}
-			</p>
+			<p class="text-base font-bold text-slate-900">Drop subtitle or media file</p>
 			<p class="mt-1 text-xs text-slate-500">
-				<code>.srt</code> / <code>.vtt</code>
-				{cues.length === 0 ? 'opens editor' : 'replaces subtitle'} · video / audio attaches preview
+				<code>.srt</code> / <code>.vtt</code> replaces subtitle · video / audio attaches preview
 			</p>
 		</div>
 	</div>
@@ -1471,7 +1175,7 @@
 <div
 	class="mx-auto w-full px-4 sm:px-6 {cues.length === 0
 		? 'max-w-6xl py-8'
-		: 'max-w-6xl py-3 sm:py-4'}"
+		: 'max-w-7xl py-3 sm:py-4'}"
 >
 	{#if cues.length === 0}
 		<header class="mb-6 text-center">
@@ -1505,6 +1209,16 @@
 		<button
 			type="button"
 			onclick={() => subInputEl?.click()}
+			ondragover={(e) => {
+				e.preventDefault();
+				isDragging = true;
+			}}
+			ondragleave={() => (isDragging = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				isDragging = false;
+				void handleSubtitleFiles(e.dataTransfer?.files ?? null);
+			}}
 			class="flex w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-16 text-center transition {isDragging
 				? 'border-indigo-500 bg-indigo-50'
 				: 'border-slate-300 bg-white hover:border-indigo-400 hover:bg-slate-50/80'}"
@@ -1527,45 +1241,13 @@
 					<path d="M7 15h4M15 15h2M7 11h2M13 11h4" />
 				</svg>
 			</div>
-			<p class="text-base font-semibold text-slate-800">Drop an .srt or .vtt file anywhere here</p>
+			<p class="text-base font-semibold text-slate-800">Drop an .srt or .vtt file here</p>
 			<p class="mt-1.5 text-xs text-slate-500">
-				UTF-8 / BOM supported · Integer millisecond timing · Optional video/audio waveform preview
+				UTF-8 / BOM supported · Integer millisecond timing · Interactive Web Audio waveform timeline
 			</p>
 		</button>
 
-		{#if mediaFile}
-			<div
-				class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-900"
-			>
-				<span class="truncate">
-					Media ready: <strong>{mediaFile.name}</strong> — now drop or open your
-					<code>.srt</code>/<code>.vtt</code> file to start syncing.
-				</span>
-				<button
-					type="button"
-					onclick={clearMedia}
-					class="shrink-0 cursor-pointer font-semibold text-indigo-700 hover:text-red-600"
-				>
-					Remove
-				</button>
-			</div>
-		{/if}
-
-		<div class="mt-4 flex flex-wrap items-center justify-center gap-2">
-			<button
-				type="button"
-				onclick={() => void openPasteModal()}
-				class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-100"
-			>
-				Paste Subtitle Text
-			</button>
-			<button
-				type="button"
-				onclick={() => mediaInputEl?.click()}
-				class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-			>
-				{mediaFile ? 'Change Video/Audio' : 'Attach Video/Audio First'}
-			</button>
+		<div class="mt-4 flex justify-center">
 			<button
 				type="button"
 				onclick={handleLoadSample}
@@ -1599,281 +1281,162 @@
 			</div>
 		</div>
 	{:else}
-		<div class="space-y-3">
-			<!-- Sticky Slim Header -->
+		<div class="space-y-3.5">
+			<!-- Sticky Compact Action Bar -->
 			<div
-				class="sticky top-2 z-30 rounded-2xl border border-slate-200 bg-white/95 shadow-xs backdrop-blur-sm"
+				class="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white/95 px-3.5 py-2.5 shadow-xs backdrop-blur-sm"
 			>
-				<div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-					<!-- File Info & Status -->
-					<div class="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-						<span
-							class="shrink-0 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 uppercase ring-1 ring-indigo-600/20 ring-inset"
-						>
-							{sourceFormat}
-						</span>
-						<p
-							class="max-w-36 truncate text-xs font-bold text-slate-900 sm:max-w-60 sm:text-sm"
-							title={sourceName}
-						>
-							{sourceName}
-						</p>
+				<!-- File Info & Inline Issue Pills -->
+				<div class="flex min-w-0 flex-wrap items-center gap-2">
+					<span
+						class="shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 uppercase ring-1 ring-indigo-600/20 ring-inset"
+					>
+						{sourceFormat}
+					</span>
+					<p class="max-w-44 truncate text-xs font-bold text-slate-900 sm:max-w-60 sm:text-sm" title={sourceName}>
+						{sourceName}
+					</p>
+					<span class="hidden text-[11px] text-slate-500 tabular-nums sm:inline">
+						{cues.length} cues · {formatShortTime(projectSummary.spanMs)} · {projectSummary.avgCps.toFixed(1)} CPS
+					</span>
 
-						{#if isDirty}
-							<span
-								title="Unexported edits"
-								class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-600/20 ring-inset"
-							>
-								<span class="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true"></span>
-								Unsaved
-							</span>
-						{:else if hasExportedOnce}
-							<span
-								class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20 ring-inset"
-							>
-								<span class="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
-								Saved
-							</span>
-						{/if}
-
-						<span
-							title="Total cues · timeline span · average {projectSummary.avgCps.toFixed(1)} CPS"
-							class="hidden text-[11px] text-slate-400 tabular-nums md:inline"
-						>
-							{cues.length} cues · {formatShortTime(projectSummary.spanMs)}
-						</span>
-
-						{#if totalErrors > 0}
-							<button
-								type="button"
-								onclick={() => openIssueInspector('error')}
-								title="Inspect errors"
-								class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-600/20 transition ring-inset hover:bg-red-100"
-							>
-								{totalErrors} error{totalErrors === 1 ? '' : 's'}
-							</button>
-						{/if}
-
-						{#if showReadabilityWarnings && totalWarnings > 0}
-							<button
-								type="button"
-								onclick={() => openIssueInspector('warning')}
-								title="Inspect readability warnings"
-								class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-600/20 transition ring-inset hover:bg-amber-100"
-							>
-								{totalWarnings} warn
-							</button>
-						{/if}
-					</div>
-
-					<!-- Primary Actions -->
-					<div class="flex items-center gap-1.5">
-						<div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
-							<button
-								type="button"
-								disabled={undoStack.length === 0}
-								onclick={undo}
-								title="Undo (Ctrl+Z) · {undoStack.length}"
-								aria-label="Undo ({undoStack.length})"
-								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 transition hover:bg-white hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-35"
-							>
-								↩
-							</button>
-							<span class="h-3.5 w-px bg-slate-200" aria-hidden="true"></span>
-							<button
-								type="button"
-								disabled={redoStack.length === 0}
-								onclick={redo}
-								title="Redo (Ctrl+Y) · {redoStack.length}"
-								aria-label="Redo ({redoStack.length})"
-								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 transition hover:bg-white hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-35"
-							>
-								↪
-							</button>
-						</div>
-
+					{#if totalErrors > 0}
 						<button
 							type="button"
-							onclick={() => mediaInputEl?.click()}
-							title={mediaFile ? `Change attached media (${mediaFile.name})` : 'Attach video or audio preview'}
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition {mediaFile
-								? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}"
+							onclick={() => openIssueInspector('error')}
+							title="Click to inspect errors"
+							class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-600/20 transition ring-inset hover:bg-red-100"
 						>
-							<svg
-								xmlns="http://www.w3.org/2000/svg"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								class="h-3.5 w-3.5"
-								aria-hidden="true"
-							>
-								<path d="m22 8-6 4 6 4V8Z" />
-								<rect width="14" height="12" x="2" y="6" rx="2" />
-							</svg>
-							<span class="hidden sm:inline">{mediaFile ? 'Change Media' : 'Add Media'}</span>
+							<span>{totalErrors} error{totalErrors === 1 ? '' : 's'}</span>
+							<span aria-hidden="true" class="text-[10px] opacity-75">↗</span>
 						</button>
+					{/if}
 
+					{#if showReadabilityWarnings}
 						<button
 							type="button"
-							onclick={openExportModal}
-							title="Export or copy subtitle (Ctrl+S downloads directly)"
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+							disabled={totalWarnings === 0}
+							onclick={() => openIssueInspector('warning')}
+							title={totalWarnings > 0 ? 'Click to inspect warnings' : undefined}
+							class="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 transition ring-inset disabled:cursor-default {totalWarnings >
+							0
+								? 'cursor-pointer bg-amber-50 text-amber-800 ring-amber-600/20 hover:bg-amber-100'
+								: 'bg-slate-100 text-slate-500 ring-slate-200'}"
 						>
-							<svg
-								xmlns="http://www.w3.org/2000/svg"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								class="h-3.5 w-3.5"
-								aria-hidden="true"
-							>
-								<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-								<polyline points="7 10 12 15 17 10" />
-								<line x1="12" x2="12" y1="15" y2="3" />
-							</svg>
-							<span>Export</span>
-						</button>
-
-						<div class="relative" bind:this={moreMenuEl}>
-							<button
-								type="button"
-								aria-haspopup="menu"
-								aria-expanded={showMoreMenu}
-								aria-label="More options"
-								title="More options"
-								onclick={() => (showMoreMenu = !showMoreMenu)}
-								class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-xl border text-sm font-bold leading-none transition {showMoreMenu
-									? 'border-slate-900 bg-slate-900 text-white'
-									: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}"
-							>
-								⋯
-							</button>
-
-							{#if showMoreMenu}
-								<div
-									role="menu"
-									class="absolute right-0 mt-1.5 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg ring-1 ring-slate-900/5"
-								>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											showMoreMenu = false;
-											subInputEl?.click();
-										}}
-										class="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-									>
-										<span>Open subtitle file...</span>
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => setReadabilityWarnings(!showReadabilityWarnings)}
-										class="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-									>
-										<span>Readability warnings</span>
-										<span
-											class="rounded px-1.5 py-0.5 text-[10px] font-semibold {showReadabilityWarnings
-												? 'bg-indigo-100 text-indigo-700'
-												: 'bg-slate-100 text-slate-500'}"
-										>
-											{showReadabilityWarnings ? 'On' : 'Off'}
-										</span>
-									</button>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={() => {
-											showShortcuts = !showShortcuts;
-											showMoreMenu = false;
-										}}
-										class="flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
-									>
-										<span>Keyboard shortcuts</span>
-										<span class="font-mono text-[10px] text-slate-400">Ctrl+S</span>
-									</button>
-									<div class="my-1 h-px bg-slate-100"></div>
-									<button
-										type="button"
-										role="menuitem"
-										onclick={requestClearWorkspace}
-										class="flex w-full cursor-pointer items-center rounded-lg px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50"
-									>
-										Clear workspace
-									</button>
-								</div>
+							<span>{totalWarnings} warn</span>
+							{#if totalWarnings > 0}
+								<span aria-hidden="true" class="text-[10px] opacity-75">↗</span>
 							{/if}
-						</div>
-					</div>
+						</button>
+					{/if}
 				</div>
 
-				{#if showShortcuts}
-					<div
-						class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-indigo-50/40 px-3.5 py-2 text-[11px] text-slate-600"
-					>
-						<div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl+Z/Y</kbd>
-								Undo/Redo
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl+S</kbd>
-								Download
-							</span>
-							<span>
-								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Esc</kbd>
-								Cancel edit
-							</span>
-							{#if mediaUrl}
-								<span>
-									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Space</kbd>
-									Play/Pause
-								</span>
-								<span>
-									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Shift/Alt+←/→</kbd>
-									±0.5s / ±2s
-								</span>
-								<span>
-									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">[</kbd>
-									/
-									<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">]</kbd>
-									Set In/Out
-								</span>
-							{/if}
-						</div>
+				<!-- Action Controls -->
+				<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+					<div class="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
 						<button
 							type="button"
-							onclick={() => (showShortcuts = false)}
-							aria-label="Close shortcuts"
-							class="cursor-pointer px-1 text-slate-400 hover:text-slate-700"
+							disabled={undoStack.length === 0}
+							onclick={undo}
+							title="Undo (Ctrl+Z)"
+							aria-label="Undo ({undoStack.length})"
+							class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-white hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-35"
 						>
-							✕
+							<span aria-hidden="true">↩</span>
+							<span class="hidden font-mono tabular-nums sm:inline">{undoStack.length}</span>
+						</button>
+						<span class="h-3.5 w-px bg-slate-200" aria-hidden="true"></span>
+						<button
+							type="button"
+							disabled={redoStack.length === 0}
+							onclick={redo}
+							title="Redo (Ctrl+Y)"
+							aria-label="Redo ({redoStack.length})"
+							class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-white hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-35"
+						>
+							<span aria-hidden="true">↪</span>
+							<span class="hidden font-mono tabular-nums sm:inline">{redoStack.length}</span>
 						</button>
 					</div>
-				{/if}
+
+					<button
+						type="button"
+						onclick={() => mediaInputEl?.click()}
+						class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+					>
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							class="h-3.5 w-3.5"
+							aria-hidden="true"
+						>
+							<path d="m22 8-6 4 6 4V8Z" />
+							<rect width="14" height="12" x="2" y="6" rx="2" />
+						</svg>
+						<span>{mediaFile ? 'Change Media' : 'Attach Media'}</span>
+					</button>
+
+					<button
+						type="button"
+						onclick={() => subInputEl?.click()}
+						class="cursor-pointer rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+					>
+						Open
+					</button>
+
+					<button
+						type="button"
+						onclick={handleExport}
+						title="Download {resolvedExportName}"
+						class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+					>
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							class="h-3.5 w-3.5"
+							aria-hidden="true"
+						>
+							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+							<polyline points="7 10 12 15 17 10" />
+							<line x1="12" x2="12" y1="15" y2="3" />
+						</svg>
+						<span class="hidden sm:inline">Export</span>
+					</button>
+
+					<button
+						type="button"
+						onclick={clearWorkspace}
+						class="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+					>
+						Clear
+					</button>
+				</div>
 			</div>
 
-			<!-- Optional Media Preview + Waveform -->
+			<!-- Optional Media Preview + Interactive Waveform Timeline -->
 			{#if mediaUrl}
 				<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
 					<div
-						class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2"
+						class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-2.5 sm:px-4"
 					>
-						<div class="flex flex-wrap items-center gap-2">
-							<div class="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+						<div class="flex min-w-0 flex-wrap items-center gap-2">
+							<div class="inline-flex items-center gap-1">
 								<button
 									type="button"
 									disabled={mediaError}
 									onclick={() => seekToCue(currentTimeMs - 2000)}
 									title="Back 2s (Alt+←)"
-									class="cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
 								>
 									−2s
 								</button>
@@ -1882,22 +1445,28 @@
 									disabled={mediaError}
 									onclick={togglePlayPause}
 									title="Play / Pause (Space)"
-									class="cursor-pointer rounded-md bg-indigo-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+									class="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
 								>
-									{isPlaying ? 'Pause' : 'Play'}
+									{#if isPlaying}
+										<span>Pause</span>
+									{:else}
+										<span>Play</span>
+									{/if}
 								</button>
 								<button
 									type="button"
 									disabled={mediaError}
 									onclick={() => seekToCue(currentTimeMs + 2000)}
 									title="Forward 2s (Alt+→)"
-									class="cursor-pointer rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40"
 								>
 									+2s
 								</button>
 							</div>
 
-							<span class="font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+							<span
+								class="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800 ring-1 ring-slate-200 tabular-nums"
+							>
 								{formatShortTime(currentTimeMs)}
 								{#if mediaDurationMs > 0}
 									<span class="font-normal text-slate-400">
@@ -1906,32 +1475,26 @@
 								{/if}
 							</span>
 
+							<span
+								class="hidden max-w-48 truncate text-xs text-slate-500 md:inline"
+								title={mediaFile?.name}
+							>
+								{mediaFile?.name}
+							</span>
+						</div>
+
+						<div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
 							{#if playingCueId}
 								<button
 									type="button"
 									onclick={() => void jumpToCueCard(playingCueId)}
-									title="Jump to active cue in editor"
-									class="cursor-pointer rounded-md bg-indigo-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+									class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
 								>
-									#{cueIndexMap.get(playingCueId) ?? ''}
+									Locate #{cueIndexMap.get(playingCueId) ?? ''}
 								</button>
 							{/if}
-						</div>
 
-						<div class="flex items-center gap-1.5">
-							<button
-								type="button"
-								aria-pressed={autoScroll}
-								onclick={() => (autoScroll = !autoScroll)}
-								title="Auto-scroll cue list to follow playback"
-								class="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition {autoScroll
-									? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-									: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}"
-							>
-								Follow
-							</button>
-
-							<label class="flex items-center">
+							<label class="flex items-center gap-1 text-[11px] text-slate-600">
 								<span class="sr-only">Playback speed</span>
 								<select
 									bind:value={playbackRate}
@@ -1949,23 +1512,62 @@
 									onclick={() => (hideVideoFrame = !hideVideoFrame)}
 									class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
 								>
-									{hideVideoFrame ? 'Show Video' : 'Hide'}
+									{hideVideoFrame ? 'Show Video' : 'Hide Video'}
 								</button>
 							{/if}
 
 							<button
 								type="button"
-								onclick={clearMedia}
-								title="Remove attached media"
-								aria-label="Remove attached media"
-								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-slate-400 hover:bg-red-50 hover:text-red-600"
+								aria-expanded={showShortcuts}
+								onclick={() => (showShortcuts = !showShortcuts)}
+								title="Keyboard shortcuts"
+								class="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-semibold transition {showShortcuts
+									? 'border-slate-900 bg-slate-900 text-white'
+									: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}"
 							>
-								✕
+								?
+							</button>
+
+							<button
+								type="button"
+								onclick={clearMedia}
+								class="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
+							>
+								Remove
 							</button>
 						</div>
 					</div>
 
-					<div class="p-3 sm:p-3.5">
+					{#if showShortcuts}
+						<div
+							class="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-slate-100 bg-indigo-50/40 px-4 py-2 text-[11px] text-slate-600"
+						>
+							<span>
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Space</kbd>
+								Play/Pause
+							</span>
+							<span>
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Shift+←/→</kbd>
+								±0.5s
+							</span>
+							<span>
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Alt+←/→</kbd>
+								±2s
+							</span>
+							<span>
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">[</kbd>
+								/
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">]</kbd>
+								Set selected cue In/Out
+							</span>
+							<span>
+								<kbd class="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold">Ctrl+Z/Y</kbd>
+								Undo/Redo
+							</span>
+						</div>
+					{/if}
+
+					<div class="p-3.5 sm:p-4">
 						{#if mediaError}
 							<div class="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
 								Your browser cannot play this video/audio codec directly. Try MP4 (H.264/AAC) or
@@ -1994,7 +1596,7 @@
 										currentTimeMs = Math.round(e.currentTarget.currentTime * 1000);
 									}}
 									onerror={() => (mediaError = true)}
-									class="mx-auto max-h-60 w-full object-contain sm:max-h-64"
+									class="mx-auto max-h-64 w-full object-contain sm:max-h-72"
 								></video>
 
 								{#if activeCueText}
@@ -2059,124 +1661,83 @@
 				</section>
 			{/if}
 
-			<!-- Unified Tools & Search Bar (drawer collapsed by default) -->
-			<section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-				<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-					<!-- Tool Tabs (click active tab to collapse) -->
-					<div class="flex flex-wrap items-center gap-1">
-						<button
-							type="button"
-							aria-expanded={showToolsPanel && activeToolTab === 'shift'}
-							onclick={() => selectToolTab('shift')}
-							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {activeToolTab ===
-								'shift' && showToolsPanel
-								? 'bg-indigo-600 text-white shadow-xs'
-								: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"
-						>
-							Shift
-						</button>
-						<button
-							type="button"
-							aria-expanded={showToolsPanel && activeToolTab === 'drift'}
-							onclick={() => selectToolTab('drift')}
-							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {activeToolTab ===
-								'drift' && showToolsPanel
-								? 'bg-indigo-600 text-white shadow-xs'
-								: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"
-						>
-							Drift
-						</button>
-						<button
-							type="button"
-							aria-expanded={showToolsPanel && activeToolTab === 'fps'}
-							onclick={() => selectToolTab('fps')}
-							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {activeToolTab ===
-								'fps' && showToolsPanel
-								? 'bg-indigo-600 text-white shadow-xs'
-								: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"
-						>
-							FPS
-						</button>
-						<button
-							type="button"
-							aria-expanded={showToolsPanel && activeToolTab === 'find'}
-							onclick={() => selectToolTab('find')}
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition {activeToolTab ===
-								'find' && showToolsPanel
-								? 'bg-indigo-600 text-white shadow-xs'
-								: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"
-						>
-							<span>Find</span>
-							{#if findQuery}
-								<span
-									class="h-1.5 w-1.5 rounded-full {activeToolTab === 'find' && showToolsPanel
-										? 'bg-white'
-										: 'bg-indigo-600'}"
-									aria-hidden="true"
-								></span>
-							{/if}
-						</button>
-						<button
-							type="button"
-							aria-expanded={showToolsPanel && activeToolTab === 'cleanup'}
-							onclick={() => selectToolTab('cleanup')}
-							class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition {activeToolTab ===
-								'cleanup' && showToolsPanel
-								? 'bg-indigo-600 text-white shadow-xs'
-								: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}"
-						>
-							<span>Fixes</span>
-							{#if totalErrors > 0}
-								<span
-									class="h-1.5 w-1.5 rounded-full {activeToolTab === 'cleanup' && showToolsPanel
-										? 'bg-red-200'
-										: 'bg-red-500'}"
-									aria-hidden="true"
-								></span>
-							{:else if showReadabilityWarnings && totalWarnings > 0}
-								<span
-									class="h-1.5 w-1.5 rounded-full {activeToolTab === 'cleanup' && showToolsPanel
-										? 'bg-amber-200'
-										: 'bg-amber-500'}"
-									aria-hidden="true"
-								></span>
-							{/if}
-						</button>
-					</div>
-
-					<!-- Compact Filter & Search -->
-					<div class="flex flex-1 items-center justify-end gap-1.5 sm:flex-none">
-						{#if hasFilterOptions}
-							<select
-								bind:value={filterMode}
-								aria-label="Filter cues by status"
-								class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:bg-white focus:outline-none"
-							>
-								<option value="all">All ({cues.length})</option>
-								{#if showReadabilityWarnings}
-									<option value="issues">Issues ({cuesWithIssuesCount})</option>
-								{/if}
-								{#if cuesWithErrorsCount > 0}
-									<option value="errors">Errors ({cuesWithErrorsCount})</option>
-								{/if}
-								{#if showReadabilityWarnings}
-									<option value="warnings">Warnings ({cuesWithWarningsCount})</option>
-								{/if}
-							</select>
-						{/if}
-
-						{#if cuesWithIssuesCount > 0}
+			<!-- Sync & Cleanup Toolbar + Export Panel -->
+			<div class="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-12">
+				<!-- Left: Tools Card -->
+				<section
+					class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-8"
+				>
+					<div
+						class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-2.5 sm:px-4"
+					>
+						<div class="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
 							<button
 								type="button"
-								onclick={jumpToNextIssue}
-								title="Jump to next cue with an error or warning"
-								class="shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50"
+								onclick={() => selectToolTab('shift')}
+								class="cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition {activeToolTab ===
+									'shift' && showToolsPanel
+									? 'bg-white text-slate-900 shadow-xs'
+									: 'text-slate-600 hover:text-slate-900'}"
 							>
-								Next →
+								Shift
 							</button>
-						{/if}
+							<button
+								type="button"
+								onclick={() => selectToolTab('drift')}
+								class="cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition {activeToolTab ===
+									'drift' && showToolsPanel
+									? 'bg-white text-slate-900 shadow-xs'
+									: 'text-slate-600 hover:text-slate-900'}"
+							>
+								Drift Sync
+							</button>
+							<button
+								type="button"
+								onclick={() => selectToolTab('fps')}
+								class="cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition {activeToolTab ===
+									'fps' && showToolsPanel
+									? 'bg-white text-slate-900 shadow-xs'
+									: 'text-slate-600 hover:text-slate-900'}"
+							>
+								FPS Convert
+							</button>
+							<button
+								type="button"
+								onclick={() => selectToolTab('find')}
+								class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition {activeToolTab ===
+									'find' && showToolsPanel
+									? 'bg-white text-slate-900 shadow-xs'
+									: 'text-slate-600 hover:text-slate-900'}"
+							>
+								<span>Find &amp; Replace</span>
+								{#if findQuery}
+									<span class="h-1.5 w-1.5 rounded-full bg-indigo-600" aria-hidden="true"></span>
+								{/if}
+							</button>
+							<button
+								type="button"
+								onclick={() => selectToolTab('cleanup')}
+								class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition {activeToolTab ===
+									'cleanup' && showToolsPanel
+									? 'bg-white text-slate-900 shadow-xs'
+									: 'text-slate-600 hover:text-slate-900'}"
+							>
+								<span>Quick Fixes</span>
+								{#if totalErrors > 0}
+									<span class="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true"></span>
+								{:else if showReadabilityWarnings && totalWarnings > 0}
+									<span class="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true"></span>
+								{/if}
+							</button>
+						</div>
 
-						<div class="relative w-full max-w-52 sm:w-48">
+						<button
+							type="button"
+							aria-expanded={showToolsPanel}
+							onclick={() => (showToolsPanel = !showToolsPanel)}
+							class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+						>
+							<span>{showToolsPanel ? 'Hide' : 'Show'}</span>
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
 								viewBox="0 0 24 24"
@@ -2185,151 +1746,69 @@
 								stroke-width="2"
 								stroke-linecap="round"
 								stroke-linejoin="round"
-								class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+								class="h-3 w-3 transition-transform {showToolsPanel ? 'rotate-180' : ''}"
 								aria-hidden="true"
 							>
-								<circle cx="11" cy="11" r="8" />
-								<path d="m21 21-4.3-4.3" />
+								<path d="m6 9 6 6 6-6" />
 							</svg>
-							<input
-								type="search"
-								bind:value={searchQuery}
-								placeholder="Search dialogue..."
-								class="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1 pr-6 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-							/>
-							{#if searchQuery}
-								<button
-									type="button"
-									onclick={() => (searchQuery = '')}
-									aria-label="Clear search"
-									class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[10px] font-bold text-slate-400 hover:text-slate-700"
-								>
-									✕
-								</button>
-							{/if}
-						</div>
+						</button>
 					</div>
-				</div>
 
-				<!-- Collapsible Tool Drawer -->
-				{#if showToolsPanel}
-					<div class="border-t border-slate-100 bg-slate-50/40 p-3.5 sm:p-4">
-						<div class="mb-2.5 flex items-center justify-between gap-2">
-							<p class="text-[11px] font-bold tracking-wide text-slate-500 uppercase">
-								{#if activeToolTab === 'shift'}
-									Global Time Shift
-								{:else if activeToolTab === 'drift'}
-									Two-Point Drift Sync
-								{:else if activeToolTab === 'fps'}
-									FPS Convert
-								{:else if activeToolTab === 'find'}
-									Find &amp; Replace
-								{:else}
-									Quick Fixes &amp; QA Rules
-								{/if}
-							</p>
-							<button
-								type="button"
-								onclick={() => (showToolsPanel = false)}
-								aria-label="Close tools panel"
-								class="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-							>
-								Hide ✕
-							</button>
-						</div>
-
-						{#if activeToolTab === 'shift'}
-							<div class="flex flex-wrap items-end gap-2">
-								<div>
-									<label for="shift-ms" class="mb-1 block text-[11px] font-medium text-slate-600">
-										Offset (ms)
-									</label>
-									<input
-										id="shift-ms"
-										type="number"
-										step="50"
-										bind:value={shiftMsInput}
-										onkeydown={(e) => {
-											if (e.key === 'Enter' && isShiftValid) {
-												applyGlobalShift(shiftMsInput);
-											}
-										}}
-										class="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-									/>
-								</div>
-								<button
-									type="button"
-									disabled={!isShiftValid}
-									onclick={() => applyGlobalShift(shiftMsInput)}
-									class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
-								>
-									Apply Shift
-								</button>
-							</div>
-
-							<p class="mt-1.5 text-[11px] text-slate-500">{shiftDirectionHint}</p>
-
-							<div class="mt-3 flex flex-wrap items-center gap-1.5">
-								<span class="mr-0.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
-									Quick nudge:
-								</span>
-								{#each [-1000, -500, -100, 100, 500, 1000] as step (step)}
+					{#if showToolsPanel}
+						<div class="p-3.5 sm:p-4">
+							{#if activeToolTab === 'shift'}
+								<p class="mb-3 text-[11px] text-slate-500">
+									Shift every cue earlier (negative ms) or later (positive ms) in one step.
+								</p>
+								<div class="flex flex-wrap items-end gap-2">
+									<div>
+										<label for="shift-ms" class="mb-1 block text-[11px] font-medium text-slate-600">
+											Offset (ms)
+										</label>
+										<input
+											id="shift-ms"
+											type="number"
+											step="50"
+											bind:value={shiftMsInput}
+											class="w-36 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+										/>
+									</div>
 									<button
 										type="button"
-										onclick={() => applyGlobalShift(step)}
-										class="cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition {step <
-										0
-											? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-											: 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'}"
+										onclick={() => applyGlobalShift(shiftMsInput)}
+										class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
 									>
-										{step > 0 ? `+${step}` : step}ms
+										Apply Shift
 									</button>
-								{/each}
-							</div>
-						{:else if activeToolTab === 'drift'}
-							{#if cues.length < 2}
-								<div class="rounded-xl bg-white px-4 py-6 text-center text-xs text-slate-500">
-									Drift Sync needs at least <strong>2 cues</strong> to compute linear scaling.
 								</div>
-							{:else}
+
+								<div class="mt-3 flex flex-wrap items-center gap-1.5">
+									<span class="mr-0.5 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
+										Nudge:
+									</span>
+									{#each [-1000, -500, -100, 100, 500, 1000] as step (step)}
+										<button
+											type="button"
+											onclick={() => applyGlobalShift(step)}
+											class="cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium transition {step <
+											0
+												? 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+												: 'border-indigo-200 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-100/70'}"
+										>
+											{step > 0 ? `+${step}` : step}ms
+										</button>
+									{/each}
+								</div>
+							{:else if activeToolTab === 'drift'}
 								<p class="mb-3 text-[11px] text-slate-500">
-									Pick one early cue and one late cue, then enter where each actually starts.
+									Align one early cue and one late cue to fix subtitles that gradually drift out of
+									sync.
 								</p>
 								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-									<div class="space-y-1.5 rounded-xl border border-slate-200/80 bg-white p-3">
-										<div class="flex items-center justify-between gap-2">
-											<label
-												for="drift-a"
-												class="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"
-											>
-												<span
-													class="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white"
-												>
-													1
-												</span>
-												Point A (early cue)
-											</label>
-											<div class="flex items-center gap-1">
-												{#if selectedCueId}
-													<button
-														type="button"
-														onclick={() => useSelectedCueForDrift('A')}
-														class="cursor-pointer text-[10px] font-semibold text-indigo-600 hover:underline"
-													>
-														Use selected
-													</button>
-												{/if}
-												{#if mediaUrl && driftCueA}
-													<button
-														type="button"
-														onclick={() => seekToCue(driftCueA.startMs)}
-														class="cursor-pointer rounded bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
-													>
-														Seek
-													</button>
-												{/if}
-											</div>
-										</div>
+									<div class="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+										<label for="drift-a" class="block text-[11px] font-semibold text-slate-700">
+											Point A (early cue)
+										</label>
 										<select
 											id="drift-a"
 											bind:value={driftCueAId}
@@ -2348,7 +1827,6 @@
 												aria-label="Point A target timecode"
 												type="text"
 												bind:value={driftTargetAInput}
-												placeholder="00:00:01,000"
 												class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900"
 											/>
 											{#if mediaUrl}
@@ -2364,40 +1842,10 @@
 										</div>
 									</div>
 
-									<div class="space-y-1.5 rounded-xl border border-slate-200/80 bg-white p-3">
-										<div class="flex items-center justify-between gap-2">
-											<label
-												for="drift-b"
-												class="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"
-											>
-												<span
-													class="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-bold text-white"
-												>
-													2
-												</span>
-												Point B (late cue)
-											</label>
-											<div class="flex items-center gap-1">
-												{#if selectedCueId}
-													<button
-														type="button"
-														onclick={() => useSelectedCueForDrift('B')}
-														class="cursor-pointer text-[10px] font-semibold text-indigo-600 hover:underline"
-													>
-														Use selected
-													</button>
-												{/if}
-												{#if mediaUrl && driftCueB}
-													<button
-														type="button"
-														onclick={() => seekToCue(driftCueB.startMs)}
-														class="cursor-pointer rounded bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
-													>
-														Seek
-													</button>
-												{/if}
-											</div>
-										</div>
+									<div class="space-y-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+										<label for="drift-b" class="block text-[11px] font-semibold text-slate-700">
+											Point B (late cue)
+										</label>
 										<select
 											id="drift-b"
 											bind:value={driftCueBId}
@@ -2416,7 +1864,6 @@
 												aria-label="Point B target timecode"
 												type="text"
 												bind:value={driftTargetBInput}
-												placeholder="00:10:00,000"
 												class="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900"
 											/>
 											{#if mediaUrl}
@@ -2450,358 +1897,551 @@
 									</p>
 									<button
 										type="button"
-										disabled={!canApplyDrift}
 										onclick={handleApplyDrift}
-										class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+										class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
 									>
 										Apply Drift Sync
 									</button>
 								</div>
-							{/if}
-						{:else if activeToolTab === 'fps'}
-							<div class="flex flex-wrap items-end gap-2">
-								<div class="min-w-60 flex-1">
-									<label for="fps-preset" class="mb-1 block text-[11px] font-medium text-slate-600">
-										Frame-rate conversion
-									</label>
-									<select
-										id="fps-preset"
-										bind:value={selectedFpsPreset}
-										class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-									>
-										{#each FPS_PRESETS as preset (preset.id)}
-											<option value={preset.id}>{preset.label}</option>
-										{/each}
-									</select>
-								</div>
-								<button
-									type="button"
-									onclick={handleApplyFps}
-									class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
-								>
-									Convert FPS
-								</button>
-							</div>
-							<p class="mt-2 text-[11px] text-slate-500">
-								Multiplier:
-								<code class="font-semibold text-slate-800">×{activeFpsFactor.toFixed(5)}</code>
-								· 10:00 becomes
-								<code class="font-semibold text-slate-800">
-									{formatShortTime(Math.round(600000 * activeFpsFactor))}
-								</code>
-							</p>
-						{:else if activeToolTab === 'find'}
-							<div class="space-y-3">
-								<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-									<div>
-										<label
-											for="find-input"
-											class="mb-1 block text-[11px] font-medium text-slate-600"
-										>
-											Find
+							{:else if activeToolTab === 'fps'}
+								<p class="mb-3 text-[11px] text-slate-500">
+									Rescale timing accurately when subtitle and video frame rates differ (e.g. 23.976
+									vs 25 fps).
+								</p>
+								<div class="flex flex-wrap items-end gap-2">
+									<div class="min-w-60 flex-1">
+										<label for="fps-preset" class="mb-1 block text-[11px] font-medium text-slate-600">
+											Frame-rate conversion
 										</label>
-										<div class="relative">
+										<select
+											id="fps-preset"
+											bind:value={selectedFpsPreset}
+											class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+										>
+											{#each FPS_PRESETS as preset (preset.id)}
+												<option value={preset.id}>{preset.label}</option>
+											{/each}
+										</select>
+									</div>
+									<button
+										type="button"
+										onclick={handleApplyFps}
+										class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+									>
+										Convert FPS
+									</button>
+								</div>
+							{:else if activeToolTab === 'find'}
+								<div class="space-y-3">
+									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+										<div>
+											<label
+												for="find-input"
+												class="mb-1 block text-[11px] font-medium text-slate-600"
+											>
+												Find
+											</label>
 											<input
 												id="find-input"
 												type="text"
 												bind:value={findQuery}
-												onkeydown={(e) => {
-													if (e.key === 'Enter') handleReplaceAll();
-												}}
 												placeholder={findUseRegex ? 'e.g. \\bcolor\\b' : 'Text to find...'}
-												class="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-7 pl-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+												class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
 											/>
-											{#if findQuery}
-												<button
-													type="button"
-													onclick={() => (findQuery = '')}
-													aria-label="Clear find text"
-													class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[10px] font-bold text-slate-400 hover:text-slate-700"
-												>
-													✕
-												</button>
-											{/if}
 										</div>
-									</div>
-									<div>
-										<label
-											for="replace-input"
-											class="mb-1 block text-[11px] font-medium text-slate-600"
-										>
-											Replace with
-										</label>
-										<div class="relative">
+										<div>
+											<label
+												for="replace-input"
+												class="mb-1 block text-[11px] font-medium text-slate-600"
+											>
+												Replace with
+											</label>
 											<input
 												id="replace-input"
 												type="text"
 												bind:value={replaceQuery}
-												onkeydown={(e) => {
-													if (e.key === 'Enter') handleReplaceAll();
-												}}
 												placeholder={findUseRegex ? 'Supports $1, $&...' : 'Replacement text...'}
-												class="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-7 pl-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+												class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
 											/>
-											{#if replaceQuery}
-												<button
-													type="button"
-													onclick={() => (replaceQuery = '')}
-													aria-label="Clear replacement text"
-													class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[10px] font-bold text-slate-400 hover:text-slate-700"
+										</div>
+									</div>
+
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+											<label class="flex cursor-pointer items-center gap-1.5">
+												<input
+													type="checkbox"
+													bind:checked={findCaseSensitive}
+													class="h-3.5 w-3.5 rounded text-indigo-600"
+												/>
+												<span>Case sensitive</span>
+											</label>
+											<label class="flex cursor-pointer items-center gap-1.5">
+												<input
+													type="checkbox"
+													bind:checked={findUseRegex}
+													class="h-3.5 w-3.5 rounded text-indigo-600"
+												/>
+												<span>Regex</span>
+											</label>
+											<label class="flex cursor-pointer items-center gap-1.5">
+												<input
+													type="checkbox"
+													bind:checked={findOnlyFiltered}
+													class="h-3.5 w-3.5 rounded text-indigo-600"
+												/>
+												<span>Filtered cues only</span>
+											</label>
+										</div>
+
+										<div class="flex items-center gap-2">
+											{#if findPreview.error}
+												<span class="text-[11px] text-red-600">{findPreview.error}</span>
+											{:else if findQuery}
+												<span
+													class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700"
 												>
-													✕
-												</button>
+													{findPreview.matchCount} match{findPreview.matchCount === 1 ? '' : 'es'} ({findPreview.affectedCues}
+													cue{findPreview.affectedCues === 1 ? '' : 's'})
+												</span>
 											{/if}
+											<button
+												type="button"
+												disabled={!findQuery ||
+													Boolean(findPreview.error) ||
+													findPreview.matchCount === 0}
+												onclick={handleReplaceAll}
+												class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+											>
+												Replace All
+											</button>
 										</div>
 									</div>
 								</div>
-
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
-										<label class="flex cursor-pointer items-center gap-1.5">
-											<input
-												type="checkbox"
-												bind:checked={findCaseSensitive}
-												class="h-3.5 w-3.5 rounded text-indigo-600"
-											/>
-											<span>Case sensitive</span>
-										</label>
-										<label class="flex cursor-pointer items-center gap-1.5">
-											<input
-												type="checkbox"
-												bind:checked={findUseRegex}
-												class="h-3.5 w-3.5 rounded text-indigo-600"
-											/>
-											<span>Regex</span>
-										</label>
-										<label class="flex cursor-pointer items-center gap-1.5">
-											<input
-												type="checkbox"
-												bind:checked={findOnlyFiltered}
-												class="h-3.5 w-3.5 rounded text-indigo-600"
-											/>
-											<span>Filtered cues only ({filteredCues.length})</span>
-										</label>
-									</div>
-
-									<div class="flex items-center gap-2">
-										{#if findPreview.error}
-											<span class="text-[11px] text-red-600">{findPreview.error}</span>
-										{:else if findQuery}
-											<span
-												class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700"
-											>
-												{findPreview.matchCount} match{findPreview.matchCount === 1 ? '' : 'es'} ({findPreview.affectedCues}
-												cue{findPreview.affectedCues === 1 ? '' : 's'})
-											</span>
-										{/if}
+							{:else}
+								<div class="space-y-3">
+									<div class="flex flex-wrap gap-2">
 										<button
 											type="button"
-											disabled={!findQuery ||
-												Boolean(findPreview.error) ||
-												findPreview.matchCount === 0}
-											onclick={handleReplaceAll}
-											class="cursor-pointer rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
+											onclick={handleSortCues}
+											class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
 										>
-											Replace All
+											Sort by Time
+										</button>
+										<button
+											type="button"
+											onclick={handleFixOverlaps}
+											class="cursor-pointer rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+										>
+											Fix Overlaps (50 ms)
+										</button>
+										<button
+											type="button"
+											onclick={handleAutoBalance}
+											class="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+										>
+											Balance Lines (≤{thresholds.maxCharsPerLine} CPL)
+										</button>
+										<button
+											type="button"
+											onclick={handleExtendShortCues}
+											class="cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+										>
+											Extend Short (&lt;{thresholds.minDurationMs} ms)
+										</button>
+										<button
+											type="button"
+											onclick={handleStripTags}
+											class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+										>
+											Strip Tags (&lt;i&gt;, &lt;b&gt;, &#123;\...&#125;)
 										</button>
 									</div>
-								</div>
-							</div>
-						{:else}
-							<div class="space-y-3">
-								<div class="flex flex-wrap gap-2">
-									<button
-										type="button"
-										onclick={handleSortCues}
-										title="Reorder cues chronologically by start time"
-										class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-									>
-										Sort by Time
-									</button>
-									<button
-										type="button"
-										onclick={handleFixOverlaps}
-										title="Trim ending times to keep a 50 ms gap between overlapping cues"
-										class="cursor-pointer rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-									>
-										Fix Overlaps (50 ms)
-									</button>
-									<button
-										type="button"
-										onclick={handleAutoBalance}
-										title="Re-wrap long lines evenly within the max CPL limit"
-										class="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-									>
-										Balance Lines (≤{thresholds.maxCharsPerLine} CPL)
-									</button>
-									<button
-										type="button"
-										onclick={handleExtendShortCues}
-										title="Lengthen brief cues safely without overlapping the next cue"
-										class="cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-									>
-										Extend Short (&lt;{thresholds.minDurationMs} ms)
-									</button>
-									<button
-										type="button"
-										onclick={handleStripTags}
-										title="Remove HTML/ASS tags like <i>, <b>, and &#123;\an8&#125;"
-										class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-									>
-										Strip Tags (&lt;i&gt;, &lt;b&gt;, &#123;\...&#125;)
-									</button>
-								</div>
 
-								<!-- Collapsible QA Thresholds -->
-								<div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-									<button
-										type="button"
-										aria-expanded={showQaThresholds}
-										aria-controls="qa-threshold-drawer"
-										onclick={() => (showQaThresholds = !showQaThresholds)}
-										class="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-slate-50"
-									>
-										<div class="min-w-0">
-											<p class="text-xs font-semibold text-slate-800">QA Rules &amp; Thresholds</p>
-											<p class="mt-0.5 truncate text-[10px] text-slate-500">
-												{thresholds.minDurationMs}–{thresholds.maxDurationMs} ms · ≤{thresholds.maxCps}
-												CPS · ≤{thresholds.maxCharsPerLine} CPL · ≤{thresholds.maxLines} lines ·
-												Readability {showReadabilityWarnings ? 'On' : 'Off'}
-											</p>
-										</div>
-										<span
-											class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200"
+									<!-- Collapsible QA Thresholds -->
+									<div class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60">
+										<button
+											type="button"
+											aria-expanded={showQaThresholds}
+											aria-controls="qa-threshold-drawer"
+											onclick={() => (showQaThresholds = !showQaThresholds)}
+											class="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-slate-100/70"
 										>
-											<span>{showQaThresholds ? 'Hide' : 'Tune'}</span>
-											<svg
-												xmlns="http://www.w3.org/2000/svg"
-												viewBox="0 0 24 24"
-												fill="none"
-												stroke="currentColor"
-												stroke-width="2"
-												stroke-linecap="round"
-												stroke-linejoin="round"
-												class="h-3 w-3 transition-transform {showQaThresholds ? 'rotate-180' : ''}"
-												aria-hidden="true"
+											<div class="min-w-0">
+												<p class="text-xs font-semibold text-slate-800">QA Rules &amp; Thresholds</p>
+												<p class="mt-0.5 truncate text-[10px] text-slate-500">
+													{thresholds.minDurationMs}–{thresholds.maxDurationMs} ms · ≤{thresholds.maxCps}
+													CPS · ≤{thresholds.maxCharsPerLine} CPL · ≤{thresholds.maxLines} lines ·
+													Readability {showReadabilityWarnings ? 'On' : 'Off'}
+												</p>
+											</div>
+											<span
+												class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200"
 											>
-												<path d="m6 9 6 6 6-6" />
-											</svg>
-										</span>
-									</button>
+												<span>{showQaThresholds ? 'Hide' : 'Tune'}</span>
+												<svg
+													xmlns="http://www.w3.org/2000/svg"
+													viewBox="0 0 24 24"
+													fill="none"
+													stroke="currentColor"
+													stroke-width="2"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													class="h-3 w-3 transition-transform {showQaThresholds ? 'rotate-180' : ''}"
+													aria-hidden="true"
+												>
+													<path d="m6 9 6 6 6-6" />
+												</svg>
+											</span>
+										</button>
 
-									{#if showQaThresholds}
-										<div
-											id="qa-threshold-drawer"
-											class="space-y-2.5 border-t border-slate-100 p-3"
-										>
-											<div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
-												<label class="text-[10px] font-medium text-slate-600">
-													Min ms
-													<input
-														type="number"
-														min="100"
-														step="100"
-														bind:value={thresholds.minDurationMs}
-														class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
-													/>
-												</label>
-												<label class="text-[10px] font-medium text-slate-600">
-													Max ms
-													<input
-														type="number"
-														min="1000"
-														step="500"
-														bind:value={thresholds.maxDurationMs}
-														class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
-													/>
-												</label>
-												<label class="text-[10px] font-medium text-slate-600">
-													Max CPS
-													<input
-														type="number"
-														min="5"
-														max="50"
-														step="1"
-														bind:value={thresholds.maxCps}
-														class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
-													/>
-												</label>
-												<label class="text-[10px] font-medium text-slate-600">
-													Max CPL
-													<input
-														type="number"
-														min="20"
-														max="80"
-														step="1"
-														bind:value={thresholds.maxCharsPerLine}
-														class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
-													/>
-												</label>
-												<label class="text-[10px] font-medium text-slate-600">
-													Max lines
-													<input
-														type="number"
-														min="1"
-														max="5"
-														step="1"
-														bind:value={thresholds.maxLines}
-														class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
-													/>
-												</label>
+										{#if showQaThresholds}
+											<div
+												id="qa-threshold-drawer"
+												class="space-y-2.5 border-t border-slate-200/80 bg-white p-3"
+											>
+												<div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
+													<label class="text-[10px] font-medium text-slate-600">
+														Min ms
+														<input
+															type="number"
+															min="100"
+															step="100"
+															bind:value={thresholds.minDurationMs}
+															class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
+														/>
+													</label>
+													<label class="text-[10px] font-medium text-slate-600">
+														Max ms
+														<input
+															type="number"
+															min="1000"
+															step="500"
+															bind:value={thresholds.maxDurationMs}
+															class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
+														/>
+													</label>
+													<label class="text-[10px] font-medium text-slate-600">
+														Max CPS
+														<input
+															type="number"
+															min="5"
+															max="50"
+															step="1"
+															bind:value={thresholds.maxCps}
+															class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
+														/>
+													</label>
+													<label class="text-[10px] font-medium text-slate-600">
+														Max CPL
+														<input
+															type="number"
+															min="20"
+															max="80"
+															step="1"
+															bind:value={thresholds.maxCharsPerLine}
+															class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
+														/>
+													</label>
+													<label class="text-[10px] font-medium text-slate-600">
+														Max lines
+														<input
+															type="number"
+															min="1"
+															max="5"
+															step="1"
+															bind:value={thresholds.maxLines}
+															class="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900"
+														/>
+													</label>
+												</div>
+												<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+													<button
+														type="button"
+														onclick={resetThresholds}
+														class="cursor-pointer text-[10px] font-semibold text-indigo-600 hover:underline"
+													>
+														Reset defaults (800 / 7000 ms · 20 CPS · 42 CPL · 2 lines)
+													</button>
+													<button
+														type="button"
+														onclick={() => setReadabilityWarnings(!showReadabilityWarnings)}
+														class="cursor-pointer text-[10px] font-semibold text-slate-600 hover:text-indigo-600 hover:underline"
+													>
+														{showReadabilityWarnings
+															? 'Turn off readability warnings'
+															: 'Turn on readability warnings'}
+													</button>
+												</div>
 											</div>
-											<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-												<button
-													type="button"
-													onclick={resetThresholds}
-													class="cursor-pointer text-[10px] font-semibold text-indigo-600 hover:underline"
-												>
-													Reset defaults (800 / 7000 ms · 20 CPS · 42 CPL · 2 lines)
-												</button>
-												<button
-													type="button"
-													onclick={() => setReadabilityWarnings(!showReadabilityWarnings)}
-													class="cursor-pointer text-[10px] font-semibold text-slate-600 hover:text-indigo-600 hover:underline"
-												>
-													{showReadabilityWarnings
-														? 'Turn off readability warnings'
-														: 'Turn on readability warnings'}
-												</button>
-											</div>
-										</div>
-									{/if}
+										{/if}
+									</div>
 								</div>
+							{/if}
+						</div>
+					{/if}
+				</section>
+
+				<!-- Right: Compact Export Panel -->
+				<section
+					class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-4"
+				>
+					<div class="p-3.5 sm:p-4">
+						<div class="flex items-center justify-between gap-2">
+							<h2 class="text-xs font-bold tracking-wide text-slate-600 uppercase">
+								Export Subtitle
+							</h2>
+							<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+								<button
+									type="button"
+									onclick={() => (exportFormat = 'srt')}
+									class="cursor-pointer rounded-md px-2.5 py-0.5 transition {exportFormat ===
+									'srt'
+										? 'bg-white text-slate-900 shadow-xs'
+										: 'text-slate-600 hover:text-slate-900'}"
+								>
+									.SRT
+								</button>
+								<button
+									type="button"
+									onclick={() => (exportFormat = 'vtt')}
+									class="cursor-pointer rounded-md px-2.5 py-0.5 transition {exportFormat ===
+									'vtt'
+										? 'bg-white text-slate-900 shadow-xs'
+										: 'text-slate-600 hover:text-slate-900'}"
+								>
+									.VTT
+								</button>
+							</div>
+						</div>
+
+						<div class="mt-2.5">
+							<label for="export-name" class="mb-1 block text-[11px] font-medium text-slate-600">
+								Filename <span class="text-slate-400">(.{exportFormat} added automatically)</span>
+							</label>
+							<input
+								id="export-name"
+								type="text"
+								bind:value={exportBaseName}
+								class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+							/>
+						</div>
+
+						<div class="mt-3 flex gap-2">
+							<button
+								type="button"
+								onclick={handleExport}
+								class="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+							>
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									class="h-3.5 w-3.5 shrink-0"
+									aria-hidden="true"
+								>
+									<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+									<polyline points="7 10 12 15 17 10" />
+									<line x1="12" x2="12" y1="15" y2="3" />
+								</svg>
+								<span class="truncate">Download .{exportFormat.toUpperCase()}</span>
+							</button>
+							<button
+								type="button"
+								onclick={() => void handleCopyExport()}
+								class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+								title="Copy formatted subtitle output"
+							>
+								Copy
+							</button>
+						</div>
+					</div>
+
+					<!-- Collapsible Encoding Options -->
+					<div class="border-t border-slate-100">
+						<button
+							type="button"
+							aria-expanded={showExportAdvanced}
+							aria-controls="export-encoding-options"
+							onclick={() => (showExportAdvanced = !showExportAdvanced)}
+							class="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2 text-left transition sm:px-4 {showExportAdvanced
+								? 'hover:bg-slate-50'
+								: 'bg-slate-50/70 hover:bg-slate-100/80'}"
+						>
+							<span class="text-[11px] font-semibold text-slate-600">Options</span>
+							<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+								<span class="font-mono">{exportEncodingSummary}</span>
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									class="h-3 w-3 transition-transform {showExportAdvanced ? 'rotate-180' : ''}"
+									aria-hidden="true"
+								>
+									<path d="m6 9 6 6 6-6" />
+								</svg>
+							</span>
+						</button>
+
+						{#if showExportAdvanced}
+							<div
+								id="export-encoding-options"
+								class="flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 px-3.5 py-2.5 text-[11px] text-slate-600 sm:px-4"
+							>
+								<label class="flex cursor-pointer items-center gap-1.5">
+									<input
+										type="checkbox"
+										bind:checked={exportCrlf}
+										class="h-3.5 w-3.5 rounded text-indigo-600"
+									/>
+									<span>CRLF line endings</span>
+								</label>
+								<label class="flex cursor-pointer items-center gap-1.5">
+									<input
+										type="checkbox"
+										bind:checked={exportBom}
+										class="h-3.5 w-3.5 rounded text-indigo-600"
+									/>
+									<span>Include UTF-8 BOM</span>
+								</label>
 							</div>
 						{/if}
 					</div>
-				{/if}
-			</section>
+				</section>
+			</div>
 
-			{#if hasActiveFilter}
-				<div class="flex items-center justify-between px-1 text-[11px] text-slate-500">
-					<span class="tabular-nums">
-						Showing <strong>{filteredCues.length}</strong> of {cues.length} cues
-					</span>
+			<!-- Filter & Search Bar -->
+			<div
+				class="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs sm:px-4"
+			>
+				<div class="flex flex-wrap items-center gap-1.5">
 					<button
 						type="button"
-						onclick={() => {
-							filterMode = 'all';
-							searchQuery = '';
-						}}
-						class="cursor-pointer font-semibold text-indigo-600 hover:underline"
+						onclick={() => (filterMode = 'all')}
+						class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {filterMode ===
+						'all'
+							? 'bg-slate-900 text-white'
+							: 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"
 					>
-						Clear filter
+						All ({cues.length})
 					</button>
+					{#if showReadabilityWarnings}
+						<button
+							type="button"
+							onclick={() => (filterMode = 'issues')}
+							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {filterMode ===
+							'issues'
+								? 'bg-slate-800 text-white'
+								: 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"
+						>
+							Issues ({cuesWithIssuesCount})
+						</button>
+					{/if}
+					{#if cuesWithErrorsCount > 0}
+						<button
+							type="button"
+							onclick={() => (filterMode = 'errors')}
+							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {filterMode ===
+							'errors'
+								? 'bg-red-600 text-white'
+								: 'bg-red-50 text-red-700 hover:bg-red-100'}"
+						>
+							Errors ({cuesWithErrorsCount})
+						</button>
+					{/if}
+					{#if showReadabilityWarnings}
+						<button
+							type="button"
+							onclick={() => (filterMode = 'warnings')}
+							class="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition {filterMode ===
+							'warnings'
+								? 'bg-amber-600 text-white'
+								: 'bg-amber-50 text-amber-800 hover:bg-amber-100'}"
+						>
+							Warnings ({cuesWithWarningsCount})
+						</button>
+					{/if}
 				</div>
-			{/if}
+
+				<div
+					class="flex w-full flex-wrap items-center justify-between gap-2.5 sm:w-auto sm:justify-end"
+				>
+					<button
+						type="button"
+						role="switch"
+						aria-checked={showReadabilityWarnings}
+						onclick={() => setReadabilityWarnings(!showReadabilityWarnings)}
+						title="Toggle optional readability warnings (duration, CPS, line width, line count)"
+						class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg text-xs font-medium text-slate-600 transition hover:text-slate-900 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:outline-none"
+					>
+						<span>Readability check</span>
+						<span
+							class="inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors {showReadabilityWarnings
+								? 'bg-indigo-600'
+								: 'bg-slate-200'}"
+							aria-hidden="true"
+						>
+							<span
+								class="h-4 w-4 rounded-full bg-white shadow-xs transition-transform {showReadabilityWarnings
+									? 'translate-x-4'
+									: 'translate-x-0'}"
+							></span>
+						</span>
+					</button>
+
+					<span class="hidden h-5 w-px bg-slate-200 sm:block" aria-hidden="true"></span>
+
+					<div class="relative min-w-44 flex-1 sm:w-64 sm:flex-none">
+						<svg
+							xmlns="http://www.w3.org/2000/svg"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+							aria-hidden="true"
+						>
+							<circle cx="11" cy="11" r="8" />
+							<path d="m21 21-4.3-4.3" />
+						</svg>
+						<input
+							type="search"
+							bind:value={searchQuery}
+							placeholder="Filter dialogue..."
+							class="w-full rounded-xl border border-slate-300 bg-slate-50/60 py-1.5 pr-7 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+						/>
+						{#if searchQuery}
+							<button
+								type="button"
+								onclick={() => (searchQuery = '')}
+								aria-label="Clear search"
+								class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-[11px] font-bold text-slate-400 hover:text-slate-700"
+							>
+								✕
+							</button>
+						{/if}
+					</div>
+				</div>
+			</div>
 
 			<!-- Cue Editor List -->
 			<div class="space-y-2">
-				{#if displayedCueRows.length === 0}
+				{#if displayedCues.length === 0}
 					<div
 						class="rounded-2xl border border-slate-200 bg-white px-4 py-10 text-center text-xs text-slate-500"
 					>
 						<p>No cues match your current filter.</p>
-						{#if hasActiveFilter}
+						{#if filterMode !== 'all' || searchQuery}
 							<button
 								type="button"
 								onclick={() => {
@@ -2815,73 +2455,73 @@
 						{/if}
 					</div>
 				{:else}
-					{#each displayedCueRows as row (row.cue.id)}
+					{#each displayedCues as cue (cue.id)}
+						{const posNum = $derived(cueIndexMap.get(cue.id) ?? 0)}
+						{const canMergeNext = $derived(posNum > 0 && posNum < cues.length)}
+						{const isSelected = $derived(selectedCueId === cue.id)}
+						{const isPlayingCue = $derived(
+							Boolean(mediaUrl) && cue.startMs <= currentTimeMs && currentTimeMs <= cue.endMs
+						)}
+						{const cueIssues = $derived(getCueIssues(cue.id))}
+						{const hasError = $derived(cueIssues.some((i) => i.severity === 'error'))}
 						<div
-							id="cue-card-{row.cue.id}"
-							data-cue-editor
-							class="group scroll-mt-24 rounded-2xl border border-l-4 bg-white p-3 shadow-xs transition {row.isPlayingCue
+							id="cue-card-{cue.id}"
+							class="rounded-2xl border border-l-4 bg-white p-3 shadow-xs transition {isPlayingCue
 								? 'border-indigo-300 border-l-indigo-600 bg-indigo-50/25 ring-1 ring-indigo-500/15'
-								: row.isSelected
+								: isSelected
 									? 'border-indigo-200 border-l-indigo-400'
-									: row.hasError
+									: hasError
 										? 'border-red-200 border-l-red-500 bg-red-50/20'
-										: row.cueIssues.length > 0
+										: cueIssues.length > 0
 											? 'border-amber-200 border-l-amber-400 bg-amber-50/15'
-											: 'border-slate-200/90 border-l-slate-200 hover:border-slate-300'}"
+											: 'border-slate-200 border-l-slate-200 hover:border-slate-300'}"
 						>
-							<div class="flex flex-col gap-2 md:flex-row md:items-start md:gap-3">
+							<div class="flex flex-col gap-2.5 md:flex-row md:items-start">
 								<!-- Index & Timings -->
-								<div class="flex shrink-0 flex-col gap-1 md:w-44">
+								<div class="flex shrink-0 flex-col gap-1.5 md:w-48">
 									<div class="flex items-center justify-between gap-2">
 										<button
 											type="button"
 											onclick={() => {
-												selectedCueId = row.cue.id;
-												if (mediaUrl) seekToCue(row.cue.startMs);
+												selectedCueId = cue.id;
+												if (mediaUrl) seekToCue(cue.startMs);
 											}}
-											class="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold transition {row.isPlayingCue
+											class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 font-mono text-[11px] font-bold transition {isPlayingCue
 												? 'bg-indigo-600 text-white'
-												: 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'}"
+												: 'bg-slate-100 text-slate-700 hover:bg-indigo-100 hover:text-indigo-700'}"
 											title={mediaUrl ? 'Select & seek media to this cue' : 'Select cue'}
 										>
 											{#if mediaUrl}
 												<span aria-hidden="true" class="text-[9px]">▶</span>
 											{/if}
-											<span>#{row.posNum}</span>
+											<span>#{posNum}</span>
 										</button>
-										<span
-											title="Cue duration"
-											class="font-mono text-[10px] text-slate-400 tabular-nums"
-										>
-											{formatDuration(row.cue.endMs - row.cue.startMs)}
+										<span class="font-mono text-[11px] text-slate-500 tabular-nums">
+											{formatDuration(cue.endMs - cue.startMs)}
 										</span>
 									</div>
 
 									<div class="flex items-center gap-1">
-										<span class="w-5 shrink-0 text-[9px] font-semibold text-slate-400 uppercase">
+										<span class="w-6 shrink-0 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
 											In
 										</span>
 										<input
 											type="text"
-											aria-label="Cue #{row.posNum} start time"
-											value={formatTimecode(row.cue.startMs, sourceFormat)}
-											onfocus={() => beginCueEdit(row.cue.id)}
-											onblur={(e) =>
-												finishCueEdit(row.cue.id, 'start', e.currentTarget.value, e.currentTarget)}
+											aria-label="Cue #{posNum} start time"
+											value={formatTimecode(cue.startMs, sourceFormat)}
+											onfocus={() => beginCueEdit(cue.id)}
+											onblur={(e) => finishCueEdit(cue.id, 'start', e.currentTarget.value)}
 											onkeydown={(e) => {
 												if (e.key === 'Enter') e.currentTarget.blur();
-												if (e.key === 'Escape') cancelCueEdit(row.cue.id, 'start', e.currentTarget);
 											}}
-											class="w-full rounded-md border border-transparent bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 transition group-hover:border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none"
+											class="w-full rounded-lg border border-slate-300 bg-slate-50/40 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
 										/>
 										{#if mediaUrl}
 											<button
 												type="button"
-												onclick={() => setCueTimeFromPlayer(row.cue.id, 'start')}
-												class="shrink-0 cursor-pointer rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 transition-opacity hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 md:group-focus-within:opacity-100 md:group-hover:opacity-100 {row.isSelected
-													? 'md:opacity-100'
-													: 'md:opacity-0'}"
-												title="Set start time to current player position ([)"
+												onclick={() => setCueTimeFromPlayer(cue.id, 'start')}
+												class="shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 text-[10px] font-semibold text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+												title="Set start from player ([)"
 											>
 												Set
 											</button>
@@ -2889,30 +2529,26 @@
 									</div>
 
 									<div class="flex items-center gap-1">
-										<span class="w-5 shrink-0 text-[9px] font-semibold text-slate-400 uppercase">
+										<span class="w-6 shrink-0 text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
 											Out
 										</span>
 										<input
 											type="text"
-											aria-label="Cue #{row.posNum} end time"
-											value={formatTimecode(row.cue.endMs, sourceFormat)}
-											onfocus={() => beginCueEdit(row.cue.id)}
-											onblur={(e) =>
-												finishCueEdit(row.cue.id, 'end', e.currentTarget.value, e.currentTarget)}
+											aria-label="Cue #{posNum} end time"
+											value={formatTimecode(cue.endMs, sourceFormat)}
+											onfocus={() => beginCueEdit(cue.id)}
+											onblur={(e) => finishCueEdit(cue.id, 'end', e.currentTarget.value)}
 											onkeydown={(e) => {
 												if (e.key === 'Enter') e.currentTarget.blur();
-												if (e.key === 'Escape') cancelCueEdit(row.cue.id, 'end', e.currentTarget);
 											}}
-											class="w-full rounded-md border border-transparent bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 transition group-hover:border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none"
+											class="w-full rounded-lg border border-slate-300 bg-slate-50/40 px-2 py-1 font-mono text-[11px] text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
 										/>
 										{#if mediaUrl}
 											<button
 												type="button"
-												onclick={() => setCueTimeFromPlayer(row.cue.id, 'end')}
-												class="shrink-0 cursor-pointer rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 transition-opacity hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 md:group-focus-within:opacity-100 md:group-hover:opacity-100 {row.isSelected
-													? 'md:opacity-100'
-													: 'md:opacity-0'}"
-												title="Set end time to current player position (])"
+												onclick={() => setCueTimeFromPlayer(cue.id, 'end')}
+												class="shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 text-[10px] font-semibold text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+												title="Set end from player (])"
 											>
 												Set
 											</button>
@@ -2920,31 +2556,31 @@
 									</div>
 								</div>
 
-								<!-- Textarea & Quiet Meta / Hover Actions -->
-								<div class="flex-1 space-y-1">
+								<!-- Textarea & QA Badges -->
+								<div class="flex-1 space-y-1.5">
 									<textarea
 										rows="2"
-										aria-label="Cue #{row.posNum} dialogue text"
-										value={row.cue.text}
-										onfocus={() => beginCueEdit(row.cue.id)}
-										onblur={(e) =>
-											finishCueEdit(row.cue.id, 'text', e.currentTarget.value, e.currentTarget)}
-										onkeydown={(e) => {
-											if (e.key === 'Escape') cancelCueEdit(row.cue.id, 'text', e.currentTarget);
-										}}
-										class="w-full resize-y rounded-xl border border-slate-200/80 bg-transparent px-3 py-1.5 text-sm leading-snug text-slate-900 transition hover:border-slate-300 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
+										aria-label="Cue #{posNum} dialogue text"
+										value={cue.text}
+										onfocus={() => beginCueEdit(cue.id)}
+										onblur={(e) => finishCueEdit(cue.id, 'text', e.currentTarget.value)}
+										class="w-full resize-y rounded-xl border border-slate-300 px-3 py-2 text-sm leading-snug text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 focus:outline-none"
 									></textarea>
 
-									<div class="flex flex-wrap items-center justify-between gap-2 px-0.5">
-										<div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
 											<span
-												title="Reading speed (Characters Per Second) · Longest line (Characters Per Line)"
-												class="font-mono text-slate-400 tabular-nums"
+												class="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 tabular-nums"
 											>
-												{row.cps.toFixed(1)} CPS · {row.maxLineLength} CPL
+												{(statsMap.get(cue.id)?.cps ?? 0).toFixed(1)} CPS
+											</span>
+											<span
+												class="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600 tabular-nums"
+											>
+												{statsMap.get(cue.id)?.maxLineLength ?? 0} CPL
 											</span>
 
-											{#each row.cueIssues as issue (issue.kind)}
+											{#each cueIssues as issue (issue.kind)}
 												<span
 													class="rounded-md px-1.5 py-0.5 font-semibold {issue.severity === 'error'
 														? 'bg-red-100 text-red-700'
@@ -2955,42 +2591,36 @@
 											{/each}
 										</div>
 
-										<div
-											class="flex flex-wrap items-center gap-0.5 text-[11px] transition-opacity md:group-focus-within:opacity-100 md:group-hover:opacity-100 {row.isSelected
-												? 'md:opacity-100'
-												: 'md:opacity-0'}"
-										>
+										<div class="flex flex-wrap items-center gap-1 text-[11px]">
 											<button
 												type="button"
-												onclick={() => handleSplitCue(row.cue.id)}
-												title="Split this cue into two cues"
-												class="cursor-pointer rounded-md px-2 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+												onclick={() => handleSplitCue(cue.id)}
+												class="cursor-pointer rounded-lg px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
 											>
 												Split
 											</button>
-											{#if row.canMergeNext}
+											{#if canMergeNext}
 												<button
 													type="button"
-													onclick={() => handleMergeWithNext(row.cue.id)}
-													class="cursor-pointer rounded-md px-2 py-0.5 font-medium text-indigo-600 hover:bg-indigo-50"
-													title="Combine with cue #{row.posNum + 1}"
+													onclick={() => handleMergeWithNext(cue.id)}
+													class="cursor-pointer rounded-lg px-2 py-0.5 font-medium text-indigo-600 hover:bg-indigo-50"
+													title="Merge with cue #{posNum + 1}"
 												>
 													Merge ↓
 												</button>
 											{/if}
 											<button
 												type="button"
-												onclick={() => insertCueAfter(row.cue.id)}
-												title="Insert a blank cue below"
-												class="cursor-pointer rounded-md px-2 py-0.5 font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+												onclick={() => insertCueAfter(cue.id)}
+												class="cursor-pointer rounded-lg px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
 											>
 												+ Below
 											</button>
+											<span class="mx-0.5 h-3.5 w-px bg-slate-200" aria-hidden="true"></span>
 											<button
 												type="button"
-												onclick={() => deleteCue(row.cue.id)}
-												title="Delete this cue (Undo available)"
-												class="cursor-pointer rounded-md px-2 py-0.5 font-medium text-slate-400 hover:bg-red-50 hover:text-red-600"
+												onclick={() => deleteCue(cue.id)}
+												class="cursor-pointer rounded-lg px-2 py-0.5 font-medium text-slate-400 transition hover:bg-red-50 hover:text-red-600"
 											>
 												Delete
 											</button>
@@ -3001,15 +2631,15 @@
 						</div>
 					{/each}
 
-					{#if filteredCues.length > displayedCueRows.length}
+					{#if filteredCues.length > displayedCues.length}
 						<div class="flex items-center justify-center gap-2 pt-2">
 							<button
 								type="button"
 								onclick={() => (visibleLimit += RENDER_STEP)}
 								class="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
 							>
-								Show {Math.min(RENDER_STEP, filteredCues.length - displayedCueRows.length)} more ({filteredCues.length -
-									displayedCueRows.length} remaining)
+								Show {Math.min(RENDER_STEP, filteredCues.length - displayedCues.length)} more ({filteredCues.length -
+									displayedCues.length} remaining)
 							</button>
 							<button
 								type="button"
@@ -3047,361 +2677,6 @@
 		>
 			✕
 		</button>
-	</div>
-{/if}
-
-<!-- Export Subtitle Modal -->
-{#if showExportModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			type="button"
-			tabindex="-1"
-			aria-label="Close export dialog"
-			onclick={() => (showExportModal = false)}
-			class="fixed inset-0 cursor-default bg-slate-900/50 backdrop-blur-sm"
-		></button>
-
-		<div
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="export-modal-title"
-			class="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
-		>
-			<div class="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
-				<div>
-					<h2 id="export-modal-title" class="text-base font-bold text-slate-900">
-						Export Subtitle
-					</h2>
-					<p class="mt-0.5 text-xs text-slate-500">
-						{cues.length} cues · Tip: press <kbd class="rounded border border-slate-200 bg-slate-50 px-1 font-mono text-[10px]">Ctrl+S</kbd> anytime to download directly.
-					</p>
-				</div>
-				<button
-					type="button"
-					onclick={() => (showExportModal = false)}
-					aria-label="Close"
-					class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-				>
-					✕
-				</button>
-			</div>
-
-			<div class="space-y-3 p-5">
-				<div class="flex items-center justify-between gap-2">
-					<span class="text-xs font-semibold text-slate-700">Format</span>
-					<div class="inline-flex items-center gap-2">
-						{#if exportFormat !== sourceFormat}
-							<span
-								class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700"
-							>
-								{sourceFormat.toUpperCase()} → {exportFormat.toUpperCase()}
-							</span>
-						{/if}
-						<div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-							<button
-								type="button"
-								onclick={() => (exportFormat = 'srt')}
-								class="cursor-pointer rounded-md px-2.5 py-0.5 transition {exportFormat === 'srt'
-									? 'bg-white text-slate-900 shadow-xs'
-									: 'text-slate-600 hover:text-slate-900'}"
-							>
-								.SRT
-							</button>
-							<button
-								type="button"
-								onclick={() => (exportFormat = 'vtt')}
-								class="cursor-pointer rounded-md px-2.5 py-0.5 transition {exportFormat === 'vtt'
-									? 'bg-white text-slate-900 shadow-xs'
-									: 'text-slate-600 hover:text-slate-900'}"
-							>
-								.VTT
-							</button>
-						</div>
-					</div>
-				</div>
-
-				<div>
-					<label for="export-name" class="mb-1 block text-xs font-medium text-slate-700">
-						Filename
-					</label>
-					<input
-						id="export-name"
-						type="text"
-						bind:value={exportBaseName}
-						placeholder="subtitles-synced"
-						class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-					/>
-					<p class="mt-1 truncate text-[11px] text-slate-400" title={resolvedExportName}>
-						Saves as: <code class="text-slate-600">{resolvedExportName}</code>
-					</p>
-				</div>
-
-				<!-- Collapsible Encoding Options -->
-				<div class="overflow-hidden rounded-xl border border-slate-200">
-					<button
-						type="button"
-						aria-expanded={showExportAdvanced}
-						aria-controls="export-encoding-options"
-						onclick={() => (showExportAdvanced = !showExportAdvanced)}
-						class="flex w-full cursor-pointer items-center justify-between gap-2 bg-slate-50/70 px-3 py-2 text-left text-[11px] transition hover:bg-slate-100/80"
-					>
-						<span class="font-semibold text-slate-600">Encoding options</span>
-						<span class="inline-flex items-center gap-1.5 font-mono text-slate-500">
-							{exportEncodingSummary}
-							<svg
-								xmlns="http://www.w3.org/2000/svg"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								class="h-3 w-3 transition-transform {showExportAdvanced ? 'rotate-180' : ''}"
-								aria-hidden="true"
-							>
-								<path d="m6 9 6 6 6-6" />
-							</svg>
-						</span>
-					</button>
-
-					{#if showExportAdvanced}
-						<div
-							id="export-encoding-options"
-							class="space-y-1.5 border-t border-slate-100 px-3 py-2.5 text-[11px] text-slate-600"
-						>
-							<label class="flex cursor-pointer items-center gap-1.5">
-								<input
-									type="checkbox"
-									bind:checked={exportCrlf}
-									class="h-3.5 w-3.5 rounded text-indigo-600"
-								/>
-								<span>
-									CRLF line endings
-									<span class="text-[10px] text-slate-400">(Windows / legacy players)</span>
-								</span>
-							</label>
-							<label class="flex cursor-pointer items-center gap-1.5">
-								<input
-									type="checkbox"
-									bind:checked={exportBom}
-									class="h-3.5 w-3.5 rounded text-indigo-600"
-								/>
-								<span>
-									Include UTF-8 BOM
-									<span class="text-[10px] text-slate-400">(helps older Windows apps)</span>
-								</span>
-							</label>
-						</div>
-					{/if}
-				</div>
-
-				{#if totalErrors > 0}
-					<p class="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
-						{totalErrors} timing error{totalErrors === 1 ? '' : 's'} remain — you can still export anytime.
-					</p>
-				{/if}
-			</div>
-
-			<div class="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3">
-				<button
-					type="button"
-					onclick={() => void handleCopyExport()}
-					class="cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-semibold transition {exportCopied
-						? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-						: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}"
-				>
-					{exportCopied ? 'Copied!' : 'Copy'}
-				</button>
-				<button
-					type="button"
-					onclick={handleExport}
-					class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700"
-				>
-					<svg
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						class="h-3.5 w-3.5 shrink-0"
-						aria-hidden="true"
-					>
-						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-						<polyline points="7 10 12 15 17 10" />
-						<line x1="12" x2="12" y1="15" y2="3" />
-					</svg>
-					<span>Download .{exportFormat.toUpperCase()}</span>
-				</button>
-			</div>
-		</div>
-	</div>
-{/if}
-
-<!-- Paste Subtitle Modal -->
-{#if showPasteModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			type="button"
-			tabindex="-1"
-			aria-label="Close paste dialog"
-			onclick={() => (showPasteModal = false)}
-			class="fixed inset-0 cursor-default bg-slate-900/50 backdrop-blur-sm"
-		></button>
-
-		<div
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="paste-modal-title"
-			class="relative z-10 w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl"
-		>
-			<div class="flex items-start justify-between gap-3">
-				<div>
-					<h2 id="paste-modal-title" class="text-base font-bold text-slate-900">
-						Paste Subtitle Text
-					</h2>
-					<p class="mt-0.5 text-xs text-slate-500">
-						Paste raw <code>.srt</code> or <code>.vtt</code> content directly without saving a file
-						first.
-					</p>
-				</div>
-				<button
-					type="button"
-					onclick={() => (showPasteModal = false)}
-					aria-label="Close"
-					class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-				>
-					✕
-				</button>
-			</div>
-
-			<div class="mt-3 space-y-3">
-				<div>
-					<label for="paste-filename" class="mb-1 block text-[11px] font-medium text-slate-600">
-						Project filename (determines detected format if ambiguous)
-					</label>
-					<input
-						id="paste-filename"
-						type="text"
-						bind:value={pasteFilename}
-						class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-					/>
-				</div>
-				<div>
-					<label for="paste-text" class="mb-1 block text-[11px] font-medium text-slate-600">
-						Subtitle content
-					</label>
-					<textarea
-						bind:this={pasteTextareaEl}
-						id="paste-text"
-						rows="9"
-						bind:value={pasteText}
-						placeholder="1&#10;00:00:01,000 --> 00:00:03,500&#10;Hello world!"
-						class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none"
-					></textarea>
-				</div>
-
-				{#if pasteError}
-					<p class="text-xs font-medium text-red-600">{pasteError}</p>
-				{/if}
-			</div>
-
-			<div class="mt-4 flex flex-wrap justify-end gap-2">
-				<button
-					type="button"
-					onclick={() => (showPasteModal = false)}
-					class="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-				>
-					Cancel
-				</button>
-				<button
-					type="button"
-					onclick={handlePasteSubmit}
-					class="cursor-pointer rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
-				>
-					Load into Editor
-				</button>
-			</div>
-		</div>
-	</div>
-{/if}
-
-<!-- Clear Workspace Confirmation Modal -->
-{#if showClearModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center p-4">
-		<button
-			type="button"
-			tabindex="-1"
-			aria-label="Cancel clear"
-			onclick={() => (showClearModal = false)}
-			class="fixed inset-0 cursor-default bg-slate-900/50 backdrop-blur-sm"
-		></button>
-
-		<div
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="clear-modal-title"
-			class="relative z-10 w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
-		>
-			<div class="flex items-start gap-3">
-				<div
-					class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600"
-				>
-					<svg
-						xmlns="http://www.w3.org/2000/svg"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						class="h-5 w-5"
-						aria-hidden="true"
-					>
-						<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-						<path d="M12 9v4" />
-						<path d="M12 17h.01" />
-					</svg>
-				</div>
-
-				<div class="flex-1">
-					<h2 id="clear-modal-title" class="text-base font-bold text-slate-900">
-						Clear workspace and discard unsaved edits?
-					</h2>
-					<p class="mt-1.5 text-sm leading-relaxed text-slate-600">
-						Your recent edits to <strong>{sourceName}</strong> have not been exported yet.
-					</p>
-				</div>
-			</div>
-
-			<div class="mt-5 flex flex-wrap justify-end gap-2">
-				<button
-					type="button"
-					onclick={() => (showClearModal = false)}
-					class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-				>
-					Cancel
-				</button>
-				<button
-					type="button"
-					onclick={() => {
-						handleExport();
-						showClearModal = false;
-					}}
-					class="cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-				>
-					Export First
-				</button>
-				<button
-					type="button"
-					onclick={() => clearWorkspace(true)}
-					class="cursor-pointer rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-red-700"
-				>
-					Clear &amp; Discard
-				</button>
-			</div>
-		</div>
 	</div>
 {/if}
 
@@ -3458,25 +2733,14 @@
 				<button
 					type="button"
 					onclick={cancelLeave}
-					class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+					class="cursor-pointer rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
 				>
 					Stay Here
 				</button>
 				<button
 					type="button"
-					onclick={() => {
-						handleExport();
-						showLeaveModal = false;
-						pendingTarget = null;
-					}}
-					class="cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
-				>
-					Export First
-				</button>
-				<button
-					type="button"
 					onclick={confirmLeave}
-					class="cursor-pointer rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
+					class="cursor-pointer rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
 				>
 					Leave &amp; Clear
 				</button>
@@ -3669,46 +2933,17 @@
 				{/if}
 			</div>
 
-			<!-- Modal Footer with contextual one-click fixes -->
+			<!-- Modal Footer -->
 			<div
 				class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3"
 			>
-				<div class="flex flex-wrap items-center gap-1.5">
-					<button
-						type="button"
-						onclick={applyFilterFromInspector}
-						class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-					>
-						Filter Editor List
-					</button>
-					{#if modalHasOverlap}
-						<button
-							type="button"
-							onclick={handleFixOverlaps}
-							class="cursor-pointer rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-						>
-							Fix Overlaps
-						</button>
-					{/if}
-					{#if modalHasLineIssue}
-						<button
-							type="button"
-							onclick={handleAutoBalance}
-							class="cursor-pointer rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-						>
-							Balance Lines
-						</button>
-					{/if}
-					{#if modalHasShort}
-						<button
-							type="button"
-							onclick={handleExtendShortCues}
-							class="cursor-pointer rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-						>
-							Extend Short
-						</button>
-					{/if}
-				</div>
+				<button
+					type="button"
+					onclick={applyFilterFromInspector}
+					class="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+				>
+					Filter Editor List
+				</button>
 				<button
 					type="button"
 					onclick={() => (showIssueModal = false)}
