@@ -44,7 +44,6 @@
 	type FilterMode = 'all' | 'issues' | 'errors' | 'warnings';
 	type IssueSeverity = 'error' | 'warning';
 	type IssueInspectorTab = 'all' | IssueSeverity;
-	type PlayerPinMode = 'off' | 'sticky' | 'float';
 
 	interface IssueDetailItem {
 		key: string;
@@ -100,7 +99,7 @@
 	let showQaThresholds = $state(false);
 	let showShortcuts = $state(false);
 	let hideVideoFrame = $state(false);
-	let playerPinMode = $state<PlayerPinMode>('off');
+	let floatPlayer = $state(false);
 	let actionBarHeight = $state(0);
 	let playerSectionHeight = $state(0);
 	let lastInlinePlayerHeight = $state(0);
@@ -150,7 +149,7 @@
 	let issueModalTab = $state<IssueInspectorTab>('error');
 
 	let hasData = $derived(cues.length > 0 || mediaFile !== null);
-	let isFloating = $derived(playerPinMode === 'float' && isPlayerScrolledOut);
+	let isFloating = $derived(floatPlayer && isPlayerScrolledOut);
 
 	let statsMap = $derived(analyzeCueQuality(cues, thresholds));
 
@@ -391,7 +390,7 @@
 
 	// Detect when player slot scrolls above the sticky action bar in float mode
 	$effect(() => {
-		if (playerPinMode !== 'float' || !playerSlotEl) {
+		if (!floatPlayer || !playerSlotEl) {
 			isPlayerScrolledOut = false;
 			return;
 		}
@@ -664,7 +663,7 @@
 
 	function clearWorkspace() {
 		clearMedia();
-		playerPinMode = 'off';
+		floatPlayer = false;
 		sourceName = '';
 		cues = [];
 		selectedCueId = null;
@@ -766,8 +765,7 @@
 		}
 		const cardEl = document.getElementById(`cue-card-${cueId}`);
 		if (cardEl) {
-			const topOffset =
-				actionBarHeight + (playerPinMode === 'sticky' ? playerSectionHeight : 0) + 24;
+			const topOffset = actionBarHeight + 24;
 			const rect = cardEl.getBoundingClientRect();
 			const visibleHeight = window.innerHeight - topOffset;
 			const targetTop =
@@ -1483,15 +1481,9 @@
 				>
 					<section
 						bind:offsetHeight={playerSectionHeight}
-						style:top={playerPinMode === 'sticky' ? `${actionBarHeight + 16}px` : undefined}
-						style:max-height={playerPinMode === 'sticky'
-							? `calc(100vh - ${actionBarHeight + 24}px)`
-							: undefined}
-						class="rounded-2xl border {isFloating
-							? 'fixed right-4 bottom-4 z-20 w-80 max-w-[calc(100vw-2rem)] overflow-hidden border-indigo-200 bg-white/95 shadow-2xl ring-1 ring-slate-900/10 backdrop-blur-sm sm:w-96'
-							: playerPinMode === 'sticky'
-								? 'sticky z-20 overflow-y-auto border-indigo-200/80 bg-white/95 shadow-md ring-1 ring-indigo-500/10 backdrop-blur-sm'
-								: 'overflow-hidden border-slate-200 bg-white shadow-xs'}"
+						class="overflow-hidden rounded-2xl border {isFloating
+							? 'fixed right-4 bottom-4 z-20 w-80 max-w-[calc(100vw-2rem)] border-indigo-200 bg-white/95 shadow-2xl ring-1 ring-slate-900/10 backdrop-blur-sm sm:w-96'
+							: 'border-slate-200 bg-white shadow-xs'}"
 					>
 						<div
 							class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 {isFloating
@@ -1558,15 +1550,7 @@
 								{#if isFloating}
 									<button
 										type="button"
-										onclick={() => (playerPinMode = 'sticky')}
-										title="Dock as sticky bar below toolbar"
-										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-									>
-										Sticky
-									</button>
-									<button
-										type="button"
-										onclick={() => (playerPinMode = 'off')}
+										onclick={() => (floatPlayer = false)}
 										title="Unpin floating preview (keeps media attached)"
 										aria-label="Unpin floating preview"
 										class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -1626,11 +1610,10 @@
 									>
 										<button
 											type="button"
-											aria-pressed={playerPinMode === 'off'}
-											onclick={() => (playerPinMode = 'off')}
+											aria-pressed={!floatPlayer}
+											onclick={() => (floatPlayer = false)}
 											title="Normal position (scrolls with page)"
-											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
-											'off'
+											class="cursor-pointer rounded-md px-2 py-0.5 transition {!floatPlayer
 												? 'bg-slate-900 text-white'
 												: 'text-slate-600 hover:text-slate-900'}"
 										>
@@ -1638,23 +1621,10 @@
 										</button>
 										<button
 											type="button"
-											aria-pressed={playerPinMode === 'sticky'}
-											onclick={() => (playerPinMode = 'sticky')}
-											title="Stick player and waveform below toolbar while scrolling"
-											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
-											'sticky'
-												? 'bg-indigo-600 text-white'
-												: 'text-slate-600 hover:text-slate-900'}"
-										>
-											Sticky
-										</button>
-										<button
-											type="button"
-											aria-pressed={playerPinMode === 'float'}
-											onclick={() => (playerPinMode = 'float')}
+											aria-pressed={floatPlayer}
+											onclick={() => (floatPlayer = true)}
 											title="Float compact preview in bottom-right corner when scrolled past"
-											class="cursor-pointer rounded-md px-2 py-0.5 transition {playerPinMode ===
-											'float'
+											class="cursor-pointer rounded-md px-2 py-0.5 transition {floatPlayer
 												? 'bg-indigo-600 text-white'
 												: 'text-slate-600 hover:text-slate-900'}"
 										>
@@ -1714,13 +1684,7 @@
 							</div>
 						{/if}
 
-						<div
-							class={isFloating
-								? 'p-2.5'
-								: playerPinMode === 'sticky'
-									? 'p-2.5 sm:p-3'
-									: 'p-3.5 sm:p-4'}
-						>
+						<div class={isFloating ? 'p-2.5' : 'p-3.5 sm:p-4'}>
 							{#if mediaError}
 								<div class="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
 									Your browser cannot play this video/audio codec directly. Try MP4 (H.264/AAC) or
@@ -1751,9 +1715,7 @@
 										onerror={() => (mediaError = true)}
 										class="mx-auto w-full object-contain {isFloating
 											? 'max-h-44 sm:max-h-52'
-											: playerPinMode === 'sticky'
-												? 'max-h-36 sm:max-h-44'
-												: 'max-h-64 sm:max-h-72'}"
+											: 'max-h-64 sm:max-h-72'}"
 									></video>
 
 									{#if activeCueText}
