@@ -1488,28 +1488,13 @@
 								title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 								class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-700/15 bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 							>
-								<svg
-									xmlns="http://www.w3.org/2000/svg"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2.2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-									class="h-3.5 w-3.5 shrink-0"
+								<span
+									class="h-1.5 w-1.5 rounded-full bg-indigo-600 {isPlaying
+										? 'animate-pulse'
+										: ''}"
 									aria-hidden="true"
-								>
-									<circle cx="12" cy="12" r="7" />
-									<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-									<circle
-										cx="12"
-										cy="12"
-										r="1.5"
-										fill="currentColor"
-										class={isPlaying ? 'animate-pulse' : ''}
-									/>
-								</svg>
-								<span>Locate</span>
+								></span>
+								{isPlaying ? 'Playing' : 'Active'}
 								<span class="font-mono tabular-nums">#{cueIndexMap.get(playingCueId) ?? ''}</span>
 							</button>
 						{/if}
@@ -1753,28 +1738,13 @@
 											title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 											class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 										>
-											<svg
-												xmlns="http://www.w3.org/2000/svg"
-												viewBox="0 0 24 24"
-												fill="none"
-												stroke="currentColor"
-												stroke-width="2.2"
-												stroke-linecap="round"
-												stroke-linejoin="round"
-												class="h-3.5 w-3.5 shrink-0"
+											<span
+												class="h-1.5 w-1.5 rounded-full bg-indigo-600 {isPlaying
+													? 'animate-pulse'
+													: ''}"
 												aria-hidden="true"
-											>
-												<circle cx="12" cy="12" r="7" />
-												<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-												<circle
-													cx="12"
-													cy="12"
-													r="1.5"
-													fill="currentColor"
-													class={isPlaying ? 'animate-pulse' : ''}
-												/>
-											</svg>
-											<span>Locate</span>
+											></span>
+											{isPlaying ? 'Playing' : 'Active'}
 											<span class="font-mono tabular-nums">
 												#{cueIndexMap.get(playingCueId) ?? ''}
 											</span>
@@ -2138,28 +2108,13 @@
 												title="Locate active cue #{cueIndexMap.get(playingCueId) ?? ''} in editor"
 												class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-700/15 bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm ring-2 ring-sky-500/25 transition hover:bg-sky-700"
 											>
-												<svg
-													xmlns="http://www.w3.org/2000/svg"
-													viewBox="0 0 24 24"
-													fill="none"
-													stroke="currentColor"
-													stroke-width="2.2"
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													class="h-3.5 w-3.5 shrink-0"
+												<span
+													class="h-1.5 w-1.5 rounded-full bg-indigo-600 {isPlaying
+														? 'animate-pulse'
+														: ''}"
 													aria-hidden="true"
-												>
-													<circle cx="12" cy="12" r="7" />
-													<path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-													<circle
-														cx="12"
-														cy="12"
-														r="1.5"
-														fill="currentColor"
-														class={isPlaying ? 'animate-pulse' : ''}
-													/>
-												</svg>
-												<span>Locate</span>
+												></span>
+												{isPlaying ? 'Playing' : 'Active'}
 												<span class="font-mono tabular-nums">
 													#{cueIndexMap.get(playingCueId) ?? ''}
 												</span>
