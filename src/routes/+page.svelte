@@ -1508,7 +1508,7 @@
 										class={isPlaying ? 'animate-pulse' : ''}
 									/>
 								</svg>
-								<span>Active</span>
+								<span>{isPlaying ? 'Playing' : 'Active'}</span>
 								<span class="font-mono tabular-nums">#{cueIndexMap.get(playingCueId) ?? ''}</span>
 							</button>
 						{/if}
@@ -1772,7 +1772,7 @@
 													class={isPlaying ? 'animate-pulse' : ''}
 												/>
 											</svg>
-											<span>Active</span>
+											<span>{isPlaying ? 'Playing' : 'Active'}</span>
 											<span class="font-mono tabular-nums">
 												#{cueIndexMap.get(playingCueId) ?? ''}
 											</span>
@@ -2156,7 +2156,7 @@
 														class={isPlaying ? 'animate-pulse' : ''}
 													/>
 												</svg>
-												<span>Active</span>
+												<span>{isPlaying ? 'Playing' : 'Active'}</span>
 												<span class="font-mono tabular-nums">
 													#{cueIndexMap.get(playingCueId) ?? ''}
 												</span>
